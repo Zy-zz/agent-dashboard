@@ -42,7 +42,7 @@ def synthetic_snapshot():
         "machine": {"id": "zy-windows-02", "name": UNSAFE, "os": "Windows Server 2022"},
         "run_id": "vasp-personal-initial",
         "workflow": WORKFLOW,
-        "authorized_stages": ["P0", "P1", "P2", "P3", "P4"],
+        "authorized_stages": ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"],
         "backend": "codex-cli",
         "protocolVersion": "0.3.0",
         "agents": [
@@ -287,8 +287,12 @@ class CollectorCheck(unittest.TestCase):
             collector.project(source, WORKFLOW)
 
         source = synthetic_snapshot()
-        legacy_workflow = [{**stage, "authorized": False} if stage["id"] == "P4" else stage for stage in WORKFLOW]
-        legacy_authorized = source["authorized_stages"][:-1]
+        self.assertEqual(collector.project(source, WORKFLOW)["at"], source["at"])
+        legacy_workflow = [
+            {**stage, "authorized": False} if stage["id"] in {"P5", "P6", "P7"} else stage
+            for stage in WORKFLOW
+        ]
+        legacy_authorized = source["authorized_stages"][:5]
         for overrides in (
             {"workflow": legacy_workflow},
             {"authorized_stages": legacy_authorized},

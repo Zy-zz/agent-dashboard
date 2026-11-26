@@ -55,7 +55,7 @@
       "P4"
     ],
     "phase": "实现",
-    "authorized": false
+    "authorized": true
   },
   {
     "id": "P6",
@@ -65,7 +65,7 @@
       "P5"
     ],
     "phase": "实现",
-    "authorized": false
+    "authorized": true
   },
   {
     "id": "P7",
@@ -75,7 +75,7 @@
       "P6"
     ],
     "phase": "实现",
-    "authorized": false
+    "authorized": true
   },
   {
     "id": "P8",
