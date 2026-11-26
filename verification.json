@@ -1,7 +1,7 @@
 {
-  "version": "0.8",
+  "version": "0.9",
   "date": "2026-11-26",
-  "stage": "multi-machine canvas design; synthetic data only",
+  "stage": "Rust embedded-asset server with native browser canvas; synthetic telemetry only",
   "model_checks": [
     "15 scenario snapshots",
     "Expanded role layout bounds and pairwise non-overlap",
@@ -47,7 +47,10 @@
     "Accepted progress segments rgb(18,155,142); running segments retain rgb(62,93,135)",
     "All 7 role badges: solid role color, light text, 26px width",
     "Expanded research role has no horizontal content overflow",
-    "Zero-accepted verifier retains neutral acceptance metric"
+    "Zero-accepted verifier retains neutral acceptance metric",
+    "Preview moved from owned Python server to Rust process at 127.0.0.1:8767",
+    "After reload from Rust: 3 machine groups, research node expansion, turquoise accepted tasks and solid role badges checked",
+    "No captured browser errors or warnings on the Rust preview"
   ],
   "responsive_checks": {
     "widths_px": [
@@ -65,7 +68,9 @@
     "Frame samples are local browser observations, not a production performance guarantee",
     "Connection messages and acceptance evidence are simulated",
     "Machine, cluster and role telemetry remains fixture data; no collectors or network ingestion",
-    "Grouped vertical layout and heuristic cross-machine routing; complex large graphs need further layout work"
+    "Grouped vertical layout and heuristic cross-machine routing; complex large graphs need further layout work",
+    "Footprint is a local macOS ARM64 service-only RSS snapshot; browser memory and concurrent load are excluded",
+    "macOS ARM64 release binary built locally; other platform binaries need separate builds"
   ],
   "removed": [
     "Replay footer, slider, timer and handlers",
@@ -196,5 +201,50 @@
       "role_badges": "26px solid role color, #FCFAF6 text; small identity area retained",
       "zero_accepted": "neutral metric cell retained"
     }
+  },
+  "rust_runtime_checks": {
+    "measurement_date": "2026-11-26",
+    "platform": "Darwin",
+    "architecture": "arm64",
+    "binary_bytes": 831072,
+    "binary_mib": 0.793,
+    "served_from": "/tmp; no runtime asset directory",
+    "rss_samples": [
+      {
+        "rss_kib": 1808,
+        "ps_cpu_percent": 0.0
+      },
+      {
+        "rss_kib": 1808,
+        "ps_cpu_percent": 0.0
+      },
+      {
+        "rss_kib": 1808,
+        "ps_cpu_percent": 0.0
+      }
+    ],
+    "rss_mib_range": [
+      1.77,
+      1.77
+    ],
+    "measurement_scope": "Rust HTTP process only, after GET requests for the three embedded assets; browser memory excluded; ps snapshot, not a load benchmark",
+    "rustc": "1.98.0",
+    "runtime": "single-thread Tokio; Axum HTTP/1",
+    "direct_rust_dependencies": [
+      "axum 0.8.9",
+      "tokio 1.54.1"
+    ],
+    "runtime_requirements": "platform executable only; no Node.js, Python or external asset directory",
+    "frontend_bytes": 108478,
+    "static_export": "All 3 dist assets byte-identical to the approved pre-Rust version",
+    "automated_checks": [
+      "Default loopback bind and explicit address parsing",
+      "Invalid and incomplete CLI options rejected",
+      "Ephemeral-port real HTTP server started in an empty temporary directory",
+      "GET main, index alias, design page and CSS: exact bytes and MIME checked",
+      "HEAD 200 with content length and empty body",
+      "Unknown paths 404; POST to the read-only root 405",
+      "Existing frontend data, layout, metrics and contrast checks passed"
+    ]
   }
 }

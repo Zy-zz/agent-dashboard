@@ -6,22 +6,50 @@
 
 ## 本地运行
 
-需要 Node.js 20+ 和 Python 3.10+，无第三方运行依赖，无需安装 npm 包。
+服务使用 Rust + Axum，页面和样式在编译时内嵌。运行编译后的程序不需要 Node.js、Python、外部资源目录或网络下载。
 
 ```sh
-npm run dev
+cargo build --release --locked
+./target/release/agent-dashboard
 ```
 
-打开 <http://127.0.0.1:8767/>。开发入口直接使用 `src/` 中的模块。
+打开 <http://127.0.0.1:8767/>。程序默认只监听本机；需要其他地址或端口时显式指定：
 
 ```sh
+./target/release/agent-dashboard --bind 127.0.0.1:8768
+```
+
+运行时只需复制对应平台的 `agent-dashboard` 可执行文件。macOS、Linux 和 Windows 需要各自编译；源码和前端资源相同。
+
+## 开发与检查
+
+构建需要 Rust 工具链；前端检查额外需要 Node.js 20+。无第三方 JavaScript 依赖，无需安装 npm 包。
+
+```sh
+cargo run --locked
 npm run check
-npm run preview
+npm run build
 ```
 
-`check` 检查 JavaScript 语法、数据与布局约束，并生成 `dist/`。`preview` 在同一端口提供构建结果；切换前先停止开发服务器。
+`check` 执行 JavaScript 语法、数据与布局约束检查、Rust CLI 测试与真实 HTTP 服务检查，并导出 `dist/`。`build` 将内嵌资源导出为静态页面；也可以直接使用：
 
-也可以直接打开 `dist/index.html`，主界面的 CSS 和 JavaScript 已内联。设计依据由同目录的 `design.html` 和 `design.css` 提供。
+```sh
+./target/release/agent-dashboard --export dist
+```
+
+`build.rs` 从 `src/` 打包 HTML、CSS 和原生 JavaScript。修改界面后需停止旧服务并重新运行 `cargo run`，再刷新浏览器；不引入额外热更新进程。
+
+`dist/index.html` 仍可直接打开，设计依据由同目录的 `design.html` 和 `design.css` 提供。`npm run dev` 与 `npm run preview` 分别启动 debug 和 release Rust 服务。
+
+## 轻量实现范围
+
+Rust 负责资源打包、单程序启动与 HTTP 服务；浏览器继续使用现有原生 HTML / SVG / JavaScript 画布。当前没有前端框架、内嵌浏览器引擎、数据库服务或后台轮询。
+
+服务只有 Axum 和 Tokio 两个直接 Rust 依赖，默认禁用其多余特性；使用单线程异步运行时。release 开启体积优化、thin LTO、符号剥离。服务进程、页面传输和浏览器绘图的开销应分别测量；具体本地结果见 `verification.json`。
+
+2026-11-26 本机 macOS ARM64 release 实测：可执行文件 831,072 字节（0.793 MiB）；提供内嵌页面后，三次 `ps` RSS 采样均为 1,808 KiB（约 1.77 MiB）。这是服务进程快照，不包含浏览器内存，也不是并发负载测试或跨平台保证。页面资源仍为原有 108,478 字节，三份导出文件与重构前逐字节一致。
+
+真实多机器上报、指标聚合和增量推送尚未接入；当前数据仍来自前端模拟场景。
 
 ## 已实现
 
@@ -51,8 +79,11 @@ npm run preview
 | `src/model.mjs` | 模拟角色、实例、任务、调用和指标聚合 |
 | `src/layout.mjs` | 角色布局、几何插值和镜头插值 |
 | `src/design.html` | 功能设计、指标口径、接入契约及调研来源 |
-| `build.py` | 无依赖静态构建 |
+| `src/main.rs` | Rust 单程序、内嵌资源、HTTP 服务与静态导出 |
+| `build.rs` | 使用 Rust 标准库打包页面，无 Python 构建依赖 |
+| `Cargo.toml` / `Cargo.lock` | 最小 Rust 依赖、固定版本与 release 配置 |
 | `check.mjs` | 数据、布局、指标和时间范围检查 |
+| `server-check.mjs` | 无资源目录启动、HTTP 内容、MIME、HEAD 与错误路由检查 |
 | `dist/` | 可直接查看的构建结果，随源码提交 |
 | `verification.json` | 设计阶段的本地浏览器验证记录 |
 

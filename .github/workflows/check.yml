@@ -15,8 +15,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
       - run: npm run check
       - run: git diff --exit-code -- dist
