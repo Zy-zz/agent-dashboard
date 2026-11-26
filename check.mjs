@@ -117,3 +117,7 @@ console.log('PASS: failed/error alerts, empty hosts/clusters and animated machin
 assert(contrast('#F3F0E9','#232324')>=7,'machine headings need strong contrast');
 assert(contrast('#B8B2A9','#232324')>=4.5,'machine metadata must remain readable');
 assert(contrast('#735C39','#EEE7DD')>=4.5,'cost numbers need readable contrast');
+
+for(const [,accent] of colors)assert(contrast('#FCFAF6',accent)>=4.5,'filled role badges need readable light text');
+assert(contrast('#087269','#D9F2EC')>=4.5,'turquoise success labels need readable contrast');
+assert(contrast('#129B8E','#F4F1EB')>=3,'successful progress segments need clear contrast');

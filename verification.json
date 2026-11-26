@@ -1,5 +1,5 @@
 {
-  "version": "0.7",
+  "version": "0.8",
   "date": "2026-11-26",
   "stage": "multi-machine canvas design; synthetic data only",
   "model_checks": [
@@ -42,7 +42,12 @@
     "Final browser console check: no captured errors or warnings",
     "Neutral palette: computed machine heading rgb(35,35,36); frame rgba(25,25,27,.65)",
     "Computed node rgb(244,241,235), node header rgb(234,230,223), alert border rgb(212,84,70)",
-    "Expanded alert details inspected after recoloring; no captured browser errors or warnings"
+    "Expanded alert details inspected after recoloring; no captured browser errors or warnings",
+    "Completed role label and accepted task labels use turquoise text/tint",
+    "Accepted progress segments rgb(18,155,142); running segments retain rgb(62,93,135)",
+    "All 7 role badges: solid role color, light text, 26px width",
+    "Expanded research role has no horizontal content overflow",
+    "Zero-accepted verifier retains neutral acceptance metric"
   ],
   "responsive_checks": {
     "widths_px": [
@@ -182,6 +187,14 @@
       "node": "#F4F1EB",
       "node_header": "#EAE6DF",
       "alert_border": "#D45446"
+    },
+    "success_and_identity": {
+      "success_fill": "#129B8E",
+      "success_text": "#087269",
+      "success_tint": "#D9F2EC",
+      "running_progress_preserved": "#3E5D87",
+      "role_badges": "26px solid role color, #FCFAF6 text; small identity area retained",
+      "zero_accepted": "neutral metric cell retained"
     }
   }
 }
