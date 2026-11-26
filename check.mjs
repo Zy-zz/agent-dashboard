@@ -59,8 +59,8 @@ function luminance(hex){const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255
 function contrast(a,b){const [lo,hi]=[luminance(a),luminance(b)].sort((a,b)=>a-b);return (hi+.05)/(lo+.05);}
 const colors=[...app.matchAll(/accent:'(#[0-9A-F]{6})',line:'(#[0-9A-F]{6})'/g)];
 assert.equal(colors.length,6);
-for(const [,accent,line] of colors){assert(contrast(accent,'#F6F7EE')>=4.5,'role metric text needs adequate contrast');assert(contrast(line,'#11120F')>=4.5,'flow line needs adequate contrast');}
-assert(contrast('#273B2A','#F0EEE5')>=7,'primary node text needs strong contrast');
+for(const [,accent,line] of colors){assert(contrast(accent,'#F4F1EB')>=4.5,'role badge text needs adequate contrast');assert(contrast(line,'#111112')>=4.5,'flow line needs adequate contrast');}
+assert(contrast('#282724','#F4F1EB')>=7,'primary node text needs strong contrast');
 assert(!html.includes('canvas-hint')&&!html.includes('project-name'),'remove nonessential visible annotations');
 
 const all=metricSeries(scenario(),{minutes:null});
@@ -113,3 +113,7 @@ const halfway=blendLayout(before,after,.5);
 assert.equal(halfway.machines['machine-mac'].width,(before.machines['machine-mac'].width+after.machines['machine-mac'].width)/2);
 assert.deepEqual(blendLayout(before,after,1),after);
 console.log('PASS: failed/error alerts, empty hosts/clusters and animated machine bounds.');
+
+assert(contrast('#F3F0E9','#232324')>=7,'machine headings need strong contrast');
+assert(contrast('#B8B2A9','#232324')>=4.5,'machine metadata must remain readable');
+assert(contrast('#735C39','#EEE7DD')>=4.5,'cost numbers need readable contrast');
