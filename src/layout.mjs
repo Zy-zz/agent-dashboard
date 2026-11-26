@@ -117,3 +117,74 @@ export function roleEdgeRoute(from,to,fromMachine,toMachine,{between=false,feedb
   const path=`M${pointText(start)} C${start.x},${middle} ${end.x},${middle} ${pointText(end)}`;
   return {path,start,end,label:{x:(start.x+end.x)/2+35,y:middle}};
 }
+
+export function rolePositionKey(data, role){
+  const cluster=data.clusters.find(item=>item.id===role.cluster_id);
+  return JSON.stringify([data.sourceId??data.mode,role.run_id??cluster?.run_id??data.meta.code,role.machine_id,role.id]);
+}
+
+export function readRolePositions(serialized){
+  try{
+    const rows=JSON.parse(serialized||'[]');
+    return new Map(Array.isArray(rows)?rows.filter(row=>Array.isArray(row)&&typeof row[0]==='string'&&
+      Number.isFinite(row[1]?.x)&&Number.isFinite(row[1]?.y)):[]);
+  }catch{return new Map();}
+}
+
+export function movedRolePosition(origin, dx, dy, scale){
+  return {x:origin.x+dx/scale,y:origin.y+dy/scale};
+}
+
+export function resetRolePositions(data, saved){
+  for(const role of data.roles)saved.delete(rolePositionKey(data,role));
+}
+
+function enclosingFrame(frame, cards, padding, heading, bottom){
+  const left=Math.min(frame.x,...cards.map(p=>p.x-padding));
+  const top=Math.min(frame.y,...cards.map(p=>p.y-heading));
+  const right=Math.max(frame.x+frame.width,...cards.map(p=>p.x+p.width+padding));
+  const end=Math.max(frame.y+frame.height,...cards.map(p=>p.y+p.height+bottom));
+  return {x:left,y:top,width:right-left,height:end-top};
+}
+
+export function layoutManualRoles(data, base, saved){
+  const positions={...base.positions};
+  let manual=false;
+  for(const role of data.roles){
+    const position=saved.get(rolePositionKey(data,role));
+    if(position){positions[role.id]={...positions[role.id],...position};manual=true;}
+  }
+  if(!manual)return {...base,manual:false};
+  const groups=(frames,field,pad,heading,bottom)=>Object.fromEntries(Object.entries(frames).map(([id,frame])=>[id,
+    enclosingFrame(frame,data.roles.filter(role=>role[field]===id).map(role=>positions[role.id]),pad,heading,bottom)]));
+  const clusters=groups(base.clusters,'cluster_id',12,40,16);
+  const machines=groups(base.machines,'machine_id',22,104,30);
+  const width=Math.max(base.width,...Object.values(machines).map(p=>p.x+p.width+64));
+  const height=Math.max(base.height,...Object.values(machines).map(p=>p.y+p.height+114));
+  return {positions,clusters,machines,width,height,manual:true};
+}
+
+function routeCrossesBox(points, box){
+  return points.slice(1).some((p,index)=>{
+    const q=points[index];
+    return Math.max(p.x,q.x)>box.x&&Math.min(p.x,q.x)<box.x+box.width&&
+      Math.max(p.y,q.y)>box.y&&Math.min(p.y,q.y)<box.y+box.height;
+  });
+}
+
+export function movedRoleEdgeRoute(from,to,cards,feedback){
+  // Route outside card bounds after a free move. Prefer the shortest clear side.
+  const candidates=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>{
+    const start=rectanglePort(from,dx,dy),end=rectanglePort(to,dx,dy);
+    const axis=dx?'x':'y',size=dx?'width':'height',dir=dx||dy;
+    const pad=18+(feedback?13:0);
+    const lane=dir>0?Math.max(...cards.map(p=>p[axis]+p[size]))+pad:Math.min(...cards.map(p=>p[axis]))-pad;
+    const reach={...start,[axis]:lane},returnPoint={...end,[axis]:lane};
+    const points=[start,reach,returnPoint,end];
+    const clear=cards.every(card=>!routeCrossesBox(points,card));
+    const length=Math.abs(start[axis]-lane)+Math.abs(end[axis]-lane)+Math.hypot(reach.x-returnPoint.x,reach.y-returnPoint.y);
+    return {points,clear,length,start,end,label:{x:(reach.x+returnPoint.x)/2,y:(reach.y+returnPoint.y)/2+(feedback?12:-12)}};
+  }).sort((a,b)=>Number(b.clear)-Number(a.clear)||a.length-b.length);
+  const {points,start,end,label}=candidates[0];
+  return {path:roundedRoute(points),start,end,label};
+}

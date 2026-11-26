@@ -218,3 +218,34 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 .runtime-chart-point {fill:#A9C2F9}
 .runtime-chart-gap {fill:none;stroke:#C6AA78;stroke-width:1.5}
 .runtime-live-chart .time-chart {color:#BDB6AA;font-size:.75rem;text-align:center}
+
+/* The page contains canvas overscroll; detail panes keep their own native scroll. */
+html,body,.viewport {overscroll-behavior:none}
+.node-inline {overscroll-behavior:contain;touch-action:pan-y}
+.node-head {cursor:grab;user-select:none}
+.role-grip {font-size:.875rem;line-height:1;color:var(--role-accent);flex:none}
+.role-moving {z-index:5}
+.role-moving .node-head {cursor:grabbing}
+.node-trigger:focus-visible {outline:2px solid var(--role-accent);outline-offset:-3px}
+.runtime-task-card {display:grid;gap:4px}
+.runtime-task-line {justify-content:flex-start}
+.runtime-task-line strong {min-width:0;overflow-wrap:anywhere}
+.runtime-task-line .task-state {margin-left:auto;flex:none}
+.runtime-task-meta {display:flex;justify-content:space-between;gap:8px;color:#615B54;font-size:.6875rem}
+.runtime-task-activity {color:#49423B;font-size:.75rem}
+.runtime-authored-summary {color:#48423C;overflow-wrap:anywhere}
+.runtime-task-link {display:flex;align-items:baseline;gap:4px;padding:2px 4px;background:#F0EBE1;border-radius:4px;font-size:.6875rem}
+.runtime-task-link b {flex:none;color:#5A5045}
+.runtime-task-link span {min-width:0;overflow-wrap:anywhere}
+.runtime-task-card > .runtime-tech-button {justify-self:start;margin-top:0}
+.runtime-overview-task {display:flex;align-items:center;gap:3px}
+.runtime-id-button {display:inline-grid;place-items:center;width:20px;height:20px;flex:none;padding:0;border-radius:4px;color:#53483C;vertical-align:middle}
+.runtime-id-button:hover,.runtime-id-button:focus-visible {background:#E5DAC9;color:#2E2823}
+.runtime-id-tooltip {position:fixed;inset:auto;margin:0;max-width:calc(100vw - 16px);overflow-wrap:anywhere;
+  padding:4px 7px;background:#212026;color:#F3EFE7;border:1px solid #938571;border-radius:4px;font:11px/1.5 var(--mono);pointer-events:none}
+.runtime-assignment {border-left:2px solid #B2A48E;padding:2px 0 2px 6px;color:#514943;font-size:.6875rem;overflow-wrap:anywhere}
+.runtime-assignment-preview {white-space:pre-wrap;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.runtime-assignment > small {margin-right:6px}
+.runtime-assignment-unavailable {font-size:.6875rem;color:#6A6257}
+.runtime-assignment-full {margin:8px 0 0;padding:8px;max-height:60dvh;overflow:auto;overscroll-behavior:contain;
+  white-space:pre-wrap;overflow-wrap:anywhere;background:#121215;color:#F3EFE7;border-radius:4px}

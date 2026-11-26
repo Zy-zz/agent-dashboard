@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
+import {createContext,runInContext,runInNewContext} from 'node:vm';
 import {scenario,fleetScenario,scopeSummary,roleHasIssue,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
-import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera,wheelCamera,zoomCameraAt,roleEdgeRoute,edgeArrowMarker} from './src/layout.mjs';
+import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera,wheelCamera,zoomCameraAt,roleEdgeRoute,edgeArrowMarker,rolePositionKey,readRolePositions,movedRolePosition,resetRolePositions,layoutManualRoles,movedRoleEdgeRoute} from './src/layout.mjs';
 for(const mode of Object.keys(scenarioMeta))for(const checkpoint of [0,1,2]){
   const data=scenario(mode,checkpoint),rs=new Set(data.roles.map(r=>r.id)),as=new Set(data.agents.map(a=>a.id)),ts=new Set(data.tasks.map(t=>t.id));
   assert.equal(rs.size,data.roles.length);assert.equal(as.size,data.agents.length);assert.equal(ts.size,data.tasks.length);
@@ -139,47 +139,165 @@ for(const [axis,position] of [['x',anchor.x],['y',anchor.y]]){
 assert.equal(zoomCameraAt(initialCamera,1e3,anchor.x,anchor.y).scale,1.7);
 assert.equal(zoomCameraAt(initialCamera,1e-3,anchor.x,anchor.y).scale,.15);
 
-// Exercise the registered viewport listener and its camera cancellation path.
-const cameraFunctions=app.slice(app.indexOf('function applyCamera(){'),app.indexOf('function moveCamera('));
-const wheelListener=app.match(/^viewport\.addEventListener\('wheel',event=>\{[\s\S]*?^\},\{passive:false\}\);/m)?.[0];
-assert.ok(wheelListener&&cameraFunctions.includes('function cancelCameraMotion'));
-const viewportEvents=Object.assign(new EventTarget(),{
-  clientWidth:anchor.width,clientHeight:anchor.height,getBoundingClientRect:()=>({left:11,top:23}),
-});
+// Exercise the registered handlers with pointer, focus, click, wheel, and polling in order.
+const slice=(from,to)=>app.slice(app.indexOf(from),app.indexOf(to,app.indexOf(from)+1));
+const pointerCode=slice("const viewport=$('viewport');",'function toggleSearch(');
+const cameraCode=slice('function applyCamera(){','function moveCamera(');
+const roleCode=slice('function openRole(','function showEdge(');
+const layoutCode=slice('function performLayout(){','function paintLayout(');
+const runtimeCode=slice('function applyRuntimeObservation(){','async function refreshRuntime');
+const clickCode=slice("document.addEventListener('click',event=>{\n  const taskSummary", "document.addEventListener('toggle'");
+const fitCode=app.match(/^function fitView\(\)\{[^\n]+/m)?.[0];
+assert.ok(pointerCode&&cameraCode&&roleCode&&layoutCode&&runtimeCode&&clickCode&&fitCode);
+const cssSource=readFileSync(new URL('./src/style.css',import.meta.url),'utf8');
+assert.match(cssSource,/html,body,\.viewport\s*\{\s*overscroll-behavior:none/);
+assert.match(cssSource,/\.node-inline\s*\{\s*overscroll-behavior:contain/);
+
+const selectedRole={id:'role-a',machine_id:'machine-a',cluster_id:'cluster-a'};
+const tinyFleet={mode:'runtime',sourceId:'source-a',meta:{code:'run-a'},roles:[selectedRole],tasks:[],
+  machines:[{id:'machine-a'}],clusters:[{id:'cluster-a',machine_id:'machine-a',run_id:'run-a'}]};
+const boxes={'role-a':{width:216,height:154}},baseLayout=layoutFleet(tinyFleet,boxes);
+const ownEvents=new EventTarget(),viewEvents=new EventTarget(),winEvents=new EventTarget(),timers=new Map();
+const cssClasses={add(){},remove(){}};
+let held=null,seq=0,relayouts=0,reveals=0,rendered=0,nodeRenders=0,stored='',cameraMoves=0;
 const wheelWorld={style:{},dataset:{cameraAnimating:'true'}};
-const wheelElements={world:wheelWorld,'zoom-value':{},'edge-lens':{}};
-const cancelledFrames=[];
-const wheelContext={viewport:viewportEvents,graph:{},drag:null,camera:initialCamera,
-  cameraFrame:17,cameraTarget:{x:999,y:999,scale:1.6},pending:'reveal',wheelCamera,
-  $:id=>wheelElements[id],cancelAnimationFrame:id=>cancelledFrames.push(id)};
-runInNewContext(cameraFunctions+'\n'+wheelListener,wheelContext);
-function dispatchWheel(selectors,ctrlKey,isContentEditable=false){
-  const target={isContentEditable,closest:query=>query.split(',').some(selector=>selectors.includes(selector))?{}:null};
-  const event=new Event('wheel',{cancelable:true});
-  Object.assign(event,{ctrlKey,deltaMode:0,deltaX:0,deltaY:-16,clientX:anchor.x+11,clientY:anchor.y+23});
-  Object.defineProperty(event,'target',{value:target});
-  viewportEvents.dispatchEvent(event);
-  return event.defaultPrevented;
+const wheelElements={world:wheelWorld,'zoom-value':{},'edge-lens':{},edges:{replaceChildren(){}},'edge-labels':{replaceChildren(){}}};
+Object.assign(viewEvents,{clientWidth:anchor.width,clientHeight:anchor.height,classList:cssClasses,
+  getBoundingClientRect:()=>({left:11,top:23}),hasPointerCapture:id=>held===id,
+  setPointerCapture:id=>{held=id;},releasePointerCapture:()=>{held=null;}});
+wheelElements.viewport=viewEvents;
+const roleNode={dataset:{roleId:selectedRole.id},style:{},classList:cssClasses,
+  getBoundingClientRect:()=>({width:boxes['role-a'].width*ctx.camera.scale,height:boxes['role-a'].height*ctx.camera.scale})};
+const head={closest:()=>roleNode};
+const roleButton={dataset:{openRole:selectedRole.id},classList:{contains:name=>name==='node-trigger'},hasAttribute:()=>false,
+  matches:s=>s===':focus-visible',closest:query=>query==='button'||query==='.node-trigger'?roleButton:
+    query==='#viewport'?viewEvents:query==='.node-head'?head:null};
+const captureCalls=[], paintCalls=[], delegatedCopies=[];
+const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:()=>[roleNode]}),window:winEvents,
+  $:id=>wheelElements[id],ResizeObserver:class{observe(){}},
+  setTimeout:fn=>{const id=++seq;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
+  data:tinyFleet,graph:baseLayout,autoLayout:baseLayout,camera:{...initialCamera},cameraTarget:null,cameraFrame:null,
+  pending:null,savedCamera:null,layoutFrame:null,layoutAnimation:null,drag:null,rendering:false,ignoreClick:false,selected:null,renameRole:null,
+  fleetKey:null,workflowDefinition:[],observation:{snapshot:{source_id:'source-a',at:'fixture'}},liveMode:true,showTasks:false,
+  openTasks:new Set(),openEvidence:new Set(),manualPositions:new Map(),positionsKey:'test-only',
+  localStorage:{setItem:(_key,value)=>{stored=value;}},
+  wheelCamera,rolePositionKey,movedRolePosition,layoutManualRoles,resetRolePositions,layoutFleet,
+  announce(){},roleName:id=>id,scheduleLayout:()=>relayouts++,revealRole:()=>reveals++,
+  cancelAnimationFrame:id=>captureCalls.push(id),
+  renderNodes:()=>nodeRenders++,render:()=>rendered++,updateRuntime(){},runtimeFleet:()=>tinyFleet,
+  openRuntimeTechnical:()=>false,copyIdentity:button=>delegatedCopies.push(button),
+  paintLayout:(layout,sizing)=>{ctx.graph=layout;paintCalls.push({layout,sizing});},
+  animateLayout:layout=>{ctx.graph=layout;},
+  moveCamera:()=>cameraMoves++,fittedCamera:()=>ctx.camera,
+});
+runInContext([cameraCode,roleCode,layoutCode,runtimeCode,pointerCode,clickCode,fitCode].join('\n'),ctx);
+function dispatchTestEvent(target,eventTarget,type,options={}){
+  const event=new Event(type,{cancelable:true});
+  Object.assign(event,{button:0,pointerId:7,clientX:anchor.x+11,clientY:anchor.y+23,detail:1,...options});
+  Object.defineProperty(event,'target',{value:eventTarget});
+  target.dispatchEvent(event);
+  return event;
 }
-assert.equal(dispatchWheel(['.node-inline'],false),false);
-assert.equal(wheelContext.camera,initialCamera);
-assert.equal(wheelContext.pending,'reveal');
-assert.deepEqual(cancelledFrames,[]);
-assert.equal(dispatchWheel(['.node-inline'],true),true);
-assert.deepEqual(wheelContext.camera,pinched);
-assert.equal(wheelWorld.style.transform,'translate('+pinched.x+'px,'+pinched.y+'px) scale('+pinched.scale+')');
-assert.equal(wheelContext.cameraFrame,null);
-assert.equal(wheelContext.cameraTarget,null);
-assert.equal(wheelContext.pending,null);
-assert.equal(wheelWorld.dataset.cameraAnimating,'false');
-assert.deepEqual(cancelledFrames,[17]);
-for(const selectors of [['.node-inline','input'],['.node-inline','select'],['.canvas-top'],['.zoom-controls']]){
-  assert.equal(dispatchWheel(selectors,true),false);
+function finishPointer(){for(const [id,fn] of [...timers]){timers.delete(id);fn();}}
+
+// Pointer focus cannot reveal or repaint the node before its first click.
+dispatchTestEvent(ownEvents,roleButton,'pointerdown');
+dispatchTestEvent(viewEvents,roleButton,'pointerdown');
+dispatchTestEvent(viewEvents,roleButton,'focusin');
+runInContext('applyRuntimeObservation();performLayout()',ctx);
+assert.equal(reveals,0);assert.equal(rendered,0);assert.equal(cameraMoves,0);
+dispatchTestEvent(ownEvents,roleButton,'pointerup');
+dispatchTestEvent(ownEvents,roleButton,'click');
+assert.equal(ctx.selected,selectedRole.id);
+assert.equal(nodeRenders,1);
+finishPointer();
+assert.equal(rendered,1);
+dispatchTestEvent(viewEvents,roleButton,'focusin');
+assert.equal(reveals,1,'keyboard focus reveals a role');
+
+// Short details pan. Scrollable details stay native across their boundary.
+const detail=(scrollable,native)=>({isContentEditable:native==='editable',closest:query=>
+  query.split(',').includes(native)?{}:query==='.node-inline'?{scrollTop:200,scrollHeight:300,clientHeight:scrollable?100:300,scrollWidth:120,clientWidth:120}:null});
+const pick=(target,ctrlKey)=>dispatchTestEvent(viewEvents,target,'wheel',{deltaX:0,deltaY:-16,deltaMode:0,ctrlKey});
+ctx.camera={...initialCamera};ctx.cameraFrame=17;ctx.cameraTarget={x:999,y:999,scale:1.6};ctx.pending='reveal';
+assert.equal(pick(detail(true),false).defaultPrevented,false);
+assert.deepEqual(ctx.camera,initialCamera);
+assert.equal(ctx.pending,null);assert.equal(ctx.cameraFrame,null);
+assert.deepEqual(captureCalls,[17]);
+ctx.cameraFrame=18;ctx.cameraTarget={x:55,y:77,scale:1};ctx.savedCamera={x:24,y:90,scale:.65};
+assert.equal(pick(detail(true),true).defaultPrevented,true);
+assert.deepEqual(ctx.camera,pinched);
+assert.equal(ctx.cameraFrame,null);assert.equal(ctx.cameraTarget,null);assert.equal(ctx.pending,null);
+assert.equal(wheelWorld.dataset.cameraAnimating,'false');assert.deepEqual(captureCalls,[17,18]);
+assert.equal(ctx.savedCamera,null);
+for(const native of ['input','select','editable','.canvas-top','.zoom-controls']){
+  assert.equal(pick(detail(true,native),true).defaultPrevented,false);
+  assert.deepEqual(ctx.camera,pinched);
 }
-assert.equal(dispatchWheel(['.node-inline'],true,true),false);
-assert.deepEqual(wheelContext.camera,pinched);
-assert.deepEqual(cancelledFrames,[17]);
-console.log('PASS: registered wheel handler preserves detail scroll and native controls; detail pinch cancels default and pending camera motion.');
+const emptyGraph=ctx.graph;ctx.graph=null;
+assert.equal(pick(detail(false),true).defaultPrevented,true);
+assert.deepEqual(ctx.camera,pinched);
+ctx.graph=emptyGraph;
+assert.equal(pick(detail(false),false).defaultPrevented,true);
+assert.equal(ctx.camera.y,pinched.y+16);
+const panned={...ctx.camera};
+runInContext('performLayout()',ctx);
+assert.deepEqual(ctx.camera,panned);assert.equal(cameraMoves,0);
+
+// A header drag follows the pointer at the displayed scale and suppresses its click.
+ctx.camera={x:12,y:-30,scale:.5};
+const origin=ctx.graph.positions[selectedRole.id];
+dispatchTestEvent(ownEvents,roleButton,'pointerdown');
+dispatchTestEvent(viewEvents,roleButton,'pointerdown');
+dispatchTestEvent(viewEvents,roleButton,'pointermove',{clientX:anchor.x+31,clientY:anchor.y+33});
+assert.deepEqual(ctx.camera,{x:12,y:-30,scale:.5});
+assert.equal(paintCalls.length,1);assert.equal(held,7);
+const moved=movedRolePosition(origin,20,10,.5);
+assert.deepEqual(ctx.manualPositions.get(rolePositionKey(tinyFleet,selectedRole)),moved);
+assert.equal(ctx.graph.positions[selectedRole.id].x,moved.x);
+dispatchTestEvent(ownEvents,roleButton,'pointerup');
+assert.equal(dispatchTestEvent(ownEvents,roleButton,'click').defaultPrevented,true);
+assert.equal(nodeRenders,1);
+const restored=readRolePositions(stored);
+assert.deepEqual(restored.get(rolePositionKey(tinyFleet,selectedRole)),moved);
+assert.notEqual(rolePositionKey({...tinyFleet,sourceId:'other-source'},selectedRole),rolePositionKey(tinyFleet,selectedRole));
+assert.notEqual(rolePositionKey(tinyFleet,{...selectedRole,run_id:'other-run'}),rolePositionKey(tinyFleet,selectedRole));
+assert.notEqual(rolePositionKey(tinyFleet,{...selectedRole,machine_id:'other-machine'}),rolePositionKey(tinyFleet,selectedRole));
+finishPointer();
+runInContext('fitView()',ctx);
+assert.equal(cameraMoves,1);
+assert.deepEqual(ctx.manualPositions.get(rolePositionKey(tinyFleet,selectedRole)),moved);
+assert.deepEqual(layoutManualRoles(tinyFleet,baseLayout,restored).positions[selectedRole.id],{...origin,...moved});
+assert.equal(dispatchTestEvent(ownEvents,roleButton,'click',{detail:0}).defaultPrevented,false);
+assert.equal(ctx.selected,null,'keyboard click still toggles the original role once');
+assert.equal(nodeRenders,2);
+const copyButton={dataset:{copyTask:'0',copyKind:'task'},closest:selector=>selector==='#viewport'?viewEvents:selector.startsWith('button')?copyButton:null};
+dispatchTestEvent(ownEvents,copyButton,'pointerdown');
+dispatchTestEvent(viewEvents,copyButton,'pointerdown');
+assert.equal(ctx.drag,null);
+dispatchTestEvent(ownEvents,copyButton,'pointerup');
+assert.equal(dispatchTestEvent(ownEvents,copyButton,'click',{detail:0}).defaultPrevented,false);
+finishPointer();
+assert.deepEqual(delegatedCopies,[copyButton]);
+assert.equal(nodeRenders,2);
+const otherKey=rolePositionKey({...tinyFleet,sourceId:'other-source'},selectedRole);
+ctx.manualPositions.set(otherKey,{x:123,y:456});
+runInContext('resetLayout()',ctx);
+assert.deepEqual([...ctx.manualPositions],[[otherKey,{x:123,y:456}]]);
+assert.deepEqual(layoutManualRoles(tinyFleet,baseLayout,readRolePositions(stored)).positions,baseLayout.positions);
+
+const copySource=slice('async function copyIdentity(', "for(const type of ['pointerover','focusin'])");
+const copyWrites=[],feedback=[];
+const clipboard={async writeText(value){copyWrites.push(value);}},copyTarget={matches:()=>true};
+const copyContext={navigator:{clipboard},button:copyTarget,identityValue:()=> '11111111-1111-4111-8111-111111111111',
+  announce:value=>feedback.push(value),showIdentity:(_button,value)=>feedback.push(value)};
+await runInNewContext(copySource+'\ncopyIdentity(button)',copyContext);
+assert.deepEqual(copyWrites,['11111111-1111-4111-8111-111111111111']);
+assert.equal(feedback.length,2);
+clipboard.writeText=async()=>{throw Error('fixture denied');};
+await runInNewContext(copySource+'\ncopyIdentity(button)',copyContext);
+assert.equal(feedback.length,4);assert.notEqual(feedback[1],feedback[3]);
+console.log('PASS: first pointer click, keyboard focus, deferred polling, gesture takeovers, free drag/fit/reset, and direct clipboard feedback.');
 
 // Ports clear the measured rectangles and arrows point to the arrival boundary.
 const boxA={x:22,y:80,width:216,height:154},boxB={x:22,y:285,width:376,height:310};
@@ -196,5 +314,14 @@ const cross1=roleEdgeRoute(boxA,boxC,machineA,machineB);
 const cross2=roleEdgeRoute(boxC,boxA,machineB,machineA,{bottom:790});
 assert.deepEqual(cross1.end,{x:626,y:440});assert.deepEqual(cross2.end,{x:242,y:157});
 assert.match(cross1.path,/ L626,440$/);assert.match(cross2.path,/ L242,157$/);
+const freeBox={...boxA,x:-70,y:245};
+const shifted=layoutManualRoles(tinyFleet,baseLayout,new Map([[rolePositionKey(tinyFleet,selectedRole),freeBox]]));
+assert.ok(shifted.machines['machine-a'].x<freeBox.x);
+const movedArrow=movedRoleEdgeRoute(freeBox,boxC,[freeBox,boxC],false);
+const movedBack=movedRoleEdgeRoute(boxC,freeBox,[freeBox,boxC],true);
+for(const route of [movedArrow,movedBack])assert.ok(route.path.endsWith(` L${route.end.x},${route.end.y}`));
+assert.deepEqual(movedArrow.start,movedBack.end);
+assert.deepEqual(movedArrow.end,movedBack.start);
+assert.notEqual(movedArrow.path,movedBack.path);
 assert.match(edgeArrowMarker('test'),/markerUnits="userSpaceOnUse" markerWidth="7".*refX="7" refY="3" orient="auto"/);
 console.log('PASS: wheel direction and units, pointer-anchor invariance, clamping, and measured role arrow ports.');

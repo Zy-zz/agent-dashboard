@@ -1,6 +1,6 @@
 import {fleetScenario,scopeSummary,roleHasIssue,summary,throughput,evidence,metricSeries} from './model.mjs';
-import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout,zoomCameraAt,wheelCamera,edgeArrowMarker,roleEdgeRoute} from './layout.mjs';
-import {fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeRateLabel,runtimeRateValue,runtimeChartSeries,runtimePointLabel,runtimeUsageReadout} from './runtime.mjs';
+import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout,zoomCameraAt,wheelCamera,edgeArrowMarker,roleEdgeRoute,rolePositionKey,readRolePositions,movedRolePosition,resetRolePositions,layoutManualRoles,movedRoleEdgeRoute} from './layout.mjs';
+import {fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeIdentity,runtimeRateLabel,runtimeRateValue,runtimeChartSeries,runtimePointLabel,runtimeUsageReadout} from './runtime.mjs';
 
 const $=id=>document.getElementById(id);
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -15,6 +15,9 @@ const workflowCompact=matchMedia('(max-width: 600px)');
 let observation={status:liveMode?'loading':'demo',snapshot:null};
 let fleetKey=null,workflowSelection='P0',workflowGraphMarkup='',workflowDetailMarkup='';
 let selected=null,showTasks=false,query='',rendering=false;
+const positionsKey='agent-dashboard-role-positions-v1';
+let manualPositions=new Map(),autoLayout=null;
+try{manualPositions=readRolePositions(localStorage.getItem(positionsKey));}catch{}
 let camera={x:0,y:0,scale:1},cameraTarget=null,cameraFrame=null,savedCamera=null,graph=null,pending='fit',layoutFrame=null,layoutAnimation=null,drag=null,ignoreClick=false,renameRole=null;
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const iconPaths={machine:'<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5M7 7h.01"/>',alert:'<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5M12 17h.01"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',tasks:'<path d="m3 6 2 2 3-4M11 6h10M3 13h5M11 13h10M3 20h5M11 20h10"/>',chart:'<path d="M3 3v18h18M6 15l4-5 4 3 6-8"/>',fit:'<path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/>',book:'<path d="M12 5c-3-2-7-2-10 0v15c3-2 7-2 10 0 3-2 7-2 10 0V5c-3-2-7-2-10 0Zm0 0v15"/>',layers:'<path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',minus:'<path d="M5 12h14"/>',plus:'<path d="M5 12h14M12 5v14"/>',reset:'<path d="m6 6 12 12M18 6 6 18"/>',grip:'<path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" stroke-width="3"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'};
@@ -73,7 +76,7 @@ function renderNodes(){
     const s=summary(data,r.id),last=recentRoleCall(data,r.id),as=data.agents.filter(a=>a.role_id===r.id),ts=data.tasks.filter(t=>t.role===r.id),expanded=selected===r.id;
     const tps=last.tps===null?'—':last.tps.toFixed(0);
     const name=roleName(r.id);
-    const head=`<div class="node-head"><span class="node-mark" title="${h(name)}身份标记">${r.initial}</span><span class="node-name" title="${h(name)}">${h(name)}</span>${as.length>1?`<span class="node-instance-count" title="${as.length} 个运行实例">×${as.length}</span>`:''}${stateDot(r.state)}</div>`;
+    const head=`<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark" title="${h(name)}身份标记">${r.initial}</span><span class="node-name" title="${h(name)}">${h(name)}</span>${as.length>1?`<span class="node-instance-count" title="${as.length} 个运行实例">×${as.length}</span>`:''}${stateDot(r.state)}</div>`;
     const normalBody=`<div class="node-current ${roleHasIssue(r)?'node-alert':''}" title="${h(r.task)}">${roleHasIssue(r)?icon('alert'):''}${h(r.task)}</div><div class="node-metrics"><span class="metric-tps" title="最近一次模型调用的生成速率"><small>TPS</small><b>${tps}</b></span><span class="metric-cost"><small>Cost</small><b>${s.unknownCost?'≥ ':''}${money(s.cost)}</b></span><span class="metric-progress ${s.accepted>0?'has-accepted':''}"><small>验收</small><b>${s.accepted}/${s.tasks}</b></span></div><div class="node-progress" aria-hidden="true">${ts.map(t=>`<i class="${t.state}"></i>`).join('')}</div>`;
     const compactBody=showTasks?normalBody.slice(normalBody.indexOf('<div class="node-metrics">'),normalBody.indexOf('<div class="node-progress"')):normalBody;
     const taskOverview=showTasks&&!expanded?`<div class="overview-tasks">${ts.map(t=>`<button class="overview-task" data-jump-task="${t.id}" aria-label="${h(t.id+' '+t.name+'，'+shortStates[t.state])}"><span class="task-marker ${t.state}">${markers[t.state]||'·'}</span><span class="task-title" title="${h(t.name)}">${h(t.name)}</span><span class="task-state ${t.state}">${shortStates[t.state]}</span></button>`).join('')}</div>`:'';
@@ -101,6 +104,7 @@ function renderNodes(){
     const body=node.querySelector('.node-inline');if(body)body.scrollTop=scrollPositions[node.dataset.roleId]||0;
   }
   existing.forEach(node=>node.remove());
+  if(idTooltipTrigger&&!idTooltipTrigger.isConnected)hideIdentity();
   rendering=false;updateSearch();scheduleLayout();
 }
 function updateSearch(){
@@ -111,6 +115,7 @@ function updateSearch(){
 }
 function scheduleLayout(){if(layoutFrame)return;layoutFrame=requestAnimationFrame(()=>{layoutFrame=null;performLayout();});}
 function performLayout(){
+  if(activePointer!==null){layoutDeferred=true;return;}
   if(layoutAnimation){cancelAnimationFrame(layoutAnimation);layoutAnimation=null;}
   if(!data.machines.length){
     graph=null;$('edges').replaceChildren();$('edge-labels').replaceChildren();
@@ -123,13 +128,15 @@ function performLayout(){
     sizes[n.dataset.roleId]={width:width/camera.scale,height:height/camera.scale};
   });
   if(data.roles.some(r=>!sizes[r.id]))return;
-  const next=layoutFleet(data,sizes,showTasks?24:36),wasReady=!!graph;
-  let nextCamera=camera;
+  autoLayout=layoutFleet(data,sizes,showTasks?24:36);
+  const next=layoutManualRoles(data,autoLayout,manualPositions),wasReady=!!graph;
+  let nextCamera=null;
   if(pending?.startsWith('machine:'))nextCamera=machineCamera(pending.slice(8),next);
   else if(pending==='fit')nextCamera=fittedCamera(next);
   else if(pending==='restore'&&savedCamera){nextCamera={...savedCamera};savedCamera=null;}
   else if(pending==='reveal'&&selected)nextCamera=revealedCamera(selected,next);
-  pending=null;animateLayout(next);moveCamera(nextCamera,wasReady?240:0);
+  pending=null;animateLayout(next);
+  if(nextCamera)moveCamera(nextCamera,wasReady?240:0);
 }
 function paintLayout(layout,sizing=false){
   graph=layout;$('world').style.width=layout.width+'px';$('world').style.height=layout.height+'px';
@@ -168,7 +175,8 @@ function drawEdges(){
     const between=!cross&&data.roles.some(r=>r.machine_id===fromRole.machine_id&&r.id!==e.from&&r.id!==e.to&&graph.positions[r.id].y>Math.min(a.y,b.y)&&graph.positions[r.id].y<Math.max(a.y,b.y));
     const far=cross&&Math.abs(data.machines.findIndex(m=>m.id===fromRole.machine_id)-data.machines.findIndex(m=>m.id===toRole.machine_id))>1;
     const bottom=far?Math.max(...Object.values(graph.machines).map(m=>m.y+m.height))+32+(e.feedback?34:0):null;
-    const {path,label:{x:lx,y:ly}}=roleEdgeRoute(a,b,am,bm,{between,feedback:e.feedback,bottom});
+    const route=graph.manual?movedRoleEdgeRoute(a,b,Object.values(graph.positions),e.feedback):roleEdgeRoute(a,b,am,bm,{between,feedback:e.feedback,bottom});
+    const {path,label:{x:lx,y:ly}}=route;
     const line=e.planned?'#A59E8A':e.feedback?'#C6AA78':cross?'#9BAFB8':e.kind==='message'?'#ADB9C5':e.kind==='dependency'?'#B4A9BE':'#B7AEA2';
     const related=selected&&(e.from===selected||e.to===selected),dim=(selected&&!related)||(query&&(!matches(e.from)||!matches(e.to)));
     const cls=`${e.kind==='message'?'communication':e.kind==='dependency'?'dependency':''} ${e.feedback?'feedback':''} ${cross?'cross-machine':''} ${e.planned?'planned':''} ${related?'related':''} ${dim?'dim':''}`;
@@ -196,6 +204,9 @@ function cancelCameraMotion(){
   if(cameraFrame!==null)cancelAnimationFrame(cameraFrame);
   cameraFrame=null;cameraTarget=null;
   $('world').dataset.cameraAnimating='false';
+}
+function takeCameraControl(){
+  cancelCameraMotion();pending=null;savedCamera=null;
 }
 function moveCamera(target,duration=200){
   cancelCameraMotion();
@@ -227,7 +238,7 @@ function focusMachine(id){
   if(selected){selected=null;renameRole=null;savedCamera=null;pending='machine:'+id;renderNodes();}
   else moveCamera(machineCamera(id),240);
 }
-function fitView(){moveCamera(fittedCamera(graph,true),240);}
+function fitView(){finishDrag(true);takeCameraControl();moveCamera(fittedCamera(graph,true),240);}
 function revealedCamera(id,layout=graph){
   const p=layout.positions[id],v=$('viewport'),next={...camera};if(!p)return next;
   const scale=Math.min(1,(v.clientWidth-32)/p.width);if(next.scale<scale){next.scale=scale;next.x=(v.clientWidth-p.width*scale)/2-p.x*scale;next.y=102-p.y*scale;}
@@ -238,7 +249,7 @@ function revealedCamera(id,layout=graph){
   return next;
 }
 function revealRole(id){moveCamera(revealedCamera(id),200);}
-function zoom(factor){const v=$('viewport');moveCamera(zoomCameraAt(cameraTarget||camera,factor,v.clientWidth/2,v.clientHeight/2),180);}
+function zoom(factor){const v=$('viewport'),base=cameraTarget||camera;finishDrag(true);takeCameraControl();moveCamera(zoomCameraAt(base,factor,v.clientWidth/2,v.clientHeight/2),180);}
 function openRole(id,taskId=null,toggle=false){
   if(!data.roles.some(r=>r.id===id))return;
   if(selected===id&&!taskId&&toggle){closeRole();return;}
@@ -260,6 +271,7 @@ document.addEventListener('click',event=>{
   const taskSummary=event.target.closest('.task-row > summary');
   if(taskSummary){event.preventDefault();const row=taskSummary.parentElement;row.open=!row.open;row.open?openTasks.add(row.dataset.taskId):openTasks.delete(row.dataset.taskId);if(row.open&&!reduceMotion.matches)row.querySelector('.task-body').animate([{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'translateY(0)'}],{duration:160,easing:'ease-out'});scheduleLayout();return;}
   const b=event.target.closest('button');if(!b)return;
+  if(liveMode&&b.dataset.copyTask!==undefined){void copyIdentity(b);return;}
   if(liveMode&&openRuntimeTechnical(b))return;
   if(b.dataset.focusMachine)focusMachine(b.dataset.focusMachine);
   if(b.dataset.openRole)openRole(b.dataset.openRole,null,b.classList.contains('node-trigger'));
@@ -273,7 +285,7 @@ document.addEventListener('click',event=>{
   if(b.id==='toggle-metrics'||b.id==='chart-close')toggleMetrics();
   if(b.id==='chart-reset'){chartSelection=null;liveChartPin=null;updateChartReadout();}
   if(b.dataset.chartPoint!==undefined){chartSelection=Number(b.dataset.chartPoint);if(liveMode)liveChartPin=liveSeries[chartSelection]?.call.reference??null;updateChartReadout(chartSelection);}
-  if(b.id==='fit-view')fitView();if(b.id==='zoom-in')zoom(1.15);if(b.id==='zoom-out')zoom(1/1.15);
+  if(b.id==='fit-view')fitView();if(b.id==='reset-layout')resetLayout();if(b.id==='zoom-in')zoom(1.15);if(b.id==='zoom-out')zoom(1/1.15);
   if(b.id==='toggle-tasks'){showTasks=!showTasks;pending=selected?'reveal':'fit';render();}
 });
 document.addEventListener('toggle',event=>{if(event.target.matches?.('.task-row')){const id=event.target.dataset.taskId;event.target.open?openTasks.add(id):openTasks.delete(id);scheduleLayout();}},true);
@@ -281,29 +293,118 @@ document.addEventListener('submit',event=>{const form=event.target;if(!form.matc
 $('search').addEventListener('input',e=>{query=e.target.value.trim().toLowerCase();updateSearch();drawEdges();});
 $('search').addEventListener('keydown',e=>{if(e.key==='Enter'){const r=data.roles.find(r=>matches(r.id));if(r)openRole(r.id);}});
 document.querySelectorAll('[data-layer]').forEach(el=>el.addEventListener('change',drawEdges));
-document.addEventListener('keydown',event=>{if($('workflow-dialog').open||$('runtime-technical-dialog').open)return;if(event.key==='Escape'){if(!$('edge-lens').hidden)$('edge-lens').hidden=true;else if(searchOpen){toggleSearch(false);}else if(selected)closeRole();return;}if(event.target.matches('input,textarea,select,[contenteditable=true]'))return;if(event.key==='/'){event.preventDefault();toggleSearch(true);}if(event.key.toLowerCase()==='f'){event.preventDefault();fitView();}});
+document.addEventListener('keydown',event=>{if($('workflow-dialog').open||$('runtime-technical-dialog').open)return;if(event.key==='Escape'){if(drag){finishDrag(true);clearTimeout(pointerRelease);settlePointer();return;}if(!$('edge-lens').hidden)$('edge-lens').hidden=true;else if(searchOpen){toggleSearch(false);}else if(selected)closeRole();return;}if(event.target.matches('input,textarea,select,[contenteditable=true]'))return;if(event.key==='/'){event.preventDefault();toggleSearch(true);}if(event.key.toLowerCase()==='f'){event.preventDefault();fitView();}});
 const viewport=$('viewport');
-// Keep keyboard navigation inside the transformed canvas, rather than native scroll.
-viewport.addEventListener('focusin',e=>{const node=e.target.closest('.node-trigger');if(node&&graph&&!rendering&&!layoutFrame&&!layoutAnimation)revealRole(node.dataset.openRole);});
+let activePointer=null,pointerRelease=null,layoutDeferred=false,runtimeDeferred=false;
+
+function freezeLayout(){
+  if(!layoutAnimation)return;
+  cancelAnimationFrame(layoutAnimation);layoutAnimation=null;layoutDeferred=true;
+  $('world').dataset.layoutAnimating='false';
+}
+function settlePointer(){
+  activePointer=null;pointerRelease=null;
+  if(layoutDeferred){layoutDeferred=false;scheduleLayout();}
+  if(runtimeDeferred)applyRuntimeObservation();
+}
+function saveRolePositions(){
+  try{localStorage.setItem(positionsKey,JSON.stringify([...manualPositions]));return true;}catch{return false;}
+}
+function resetLayout(){
+  finishDrag(true);takeCameraControl();freezeLayout();
+  resetRolePositions(data,manualPositions);
+  const saved=saveRolePositions();
+  scheduleLayout();announce(saved?'已恢复自动布局':'已恢复自动布局，浏览器未保存');
+}
+function finishDrag(interrupted=false){
+  if(!drag)return;
+  const previous=drag;drag=null;
+  ignoreClick=previous.moved||interrupted;
+  viewport.classList.remove('dragging');
+  previous.node?.classList.remove('role-moving');
+  if(viewport.hasPointerCapture(previous.id))viewport.releasePointerCapture(previous.id);
+  if(previous.node&&previous.moved){
+    announce(saveRolePositions()?'角色位置已保存':'角色已移动，浏览器未保存');
+    layoutDeferred=true;
+  }
+}
+
+document.addEventListener('pointerdown',event=>{
+  if(event.button!==0||event.isPrimary===false)return;
+  clearTimeout(pointerRelease);activePointer=event.pointerId;ignoreClick=false;
+  if(event.target.closest('#viewport')){cancelCameraMotion();pending=null;freezeLayout();}
+},true);
+function releasePointer(event){
+  if(event.pointerId!==activePointer)return;
+  finishDrag(event.type==='pointercancel');
+  clearTimeout(pointerRelease);pointerRelease=setTimeout(settlePointer,0);
+}
+document.addEventListener('pointerup',releasePointer,true);
+document.addEventListener('pointercancel',releasePointer,true);
+window.addEventListener('blur',()=>{finishDrag(true);clearTimeout(pointerRelease);settlePointer();});
+document.addEventListener('click',event=>{
+  if(ignoreClick&&event.detail!==0&&event.target.closest('#viewport')){
+    event.preventDefault();event.stopImmediatePropagation();
+  }
+},true);
+
+viewport.addEventListener('focusin',event=>{
+  const node=event.target.closest('.node-trigger');
+  if(node&&node.matches(':focus-visible')&&activePointer===null&&graph&&!rendering&&!layoutFrame&&!layoutAnimation)revealRole(node.dataset.openRole);
+});
 viewport.addEventListener('wheel',event=>{
-  if(!graph||drag||event.defaultPrevented||!event.cancelable)return;
+  if(event.defaultPrevented||!event.cancelable)return;
   const target=event.target;
   if(target.isContentEditable||target.closest('.edge-lens,.canvas-top,.canvas-search,.zoom-controls,input,select,textarea,option'))return;
-  if(!event.ctrlKey&&target.closest('.node-inline,a,summary'))return;
+  const detail=target.closest('.node-inline');
+  if(!event.ctrlKey&&detail&&(detail.scrollHeight>detail.clientHeight+1||detail.scrollWidth>detail.clientWidth+1)){
+    if(event.deltaX||event.deltaY){finishDrag(true);takeCameraControl();}
+    return;
+  }
+  // Suppress the browser action even while the live canvas has no nodes.
+  if(event.ctrlKey||event.deltaX||event.deltaY)event.preventDefault();
+  if(!graph)return;
   const rect=viewport.getBoundingClientRect();
   const next=wheelCamera(camera,event,{width:viewport.clientWidth,height:viewport.clientHeight,x:event.clientX-rect.left,y:event.clientY-rect.top});
   if(next===camera)return;
-  event.preventDefault();
-  cancelCameraMotion();pending=null;
+  finishDrag(true);takeCameraControl();
   camera=next;applyCamera();
 },{passive:false});
-viewport.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button,input,select,a,summary,.flow-node,.edge-lens,.canvas-top,.canvas-search'))return;cancelCameraMotion();pending=null;drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:camera.x,cy:camera.y,moved:false};viewport.setPointerCapture(e.pointerId);});
-viewport.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;if(drag.moved){viewport.classList.add('dragging');camera.x=drag.cx+dx;camera.y=drag.cy+dy;if(!cameraFrame)cameraFrame=requestAnimationFrame(()=>{cameraFrame=null;applyCamera();});}});
-function endDrag(){if(!drag)return;ignoreClick=drag.moved;drag=null;viewport.classList.remove('dragging');setTimeout(()=>{ignoreClick=false;},0);}
-viewport.addEventListener('pointerup',endDrag);viewport.addEventListener('pointercancel',endDrag);
-viewport.addEventListener('click',e=>{if(!ignoreClick&&!e.target.closest('button,input,select,a,summary,.flow-node,.edge-lens,.canvas-top,.canvas-search')){if(!$('edge-lens').hidden)$('edge-lens').hidden=true;else if(selected)closeRole();}});
-new ResizeObserver(()=>{viewport.style.setProperty('--canvas-height',viewport.clientHeight+'px');if(!graph)return;pending=selected?'reveal':'fit';scheduleLayout();}).observe(viewport);
-
+viewport.addEventListener('pointerdown',event=>{
+  if(event.button!==0||event.isPrimary===false||!graph)return;
+  const node=event.target.closest('.node-head')?.closest('.flow-node');
+  if(!node&&event.target.closest('button,input,select,a,summary,.flow-node,.edge-lens,.canvas-top,.canvas-search'))return;
+  const role=node&&data.roles.find(item=>item.id===node.dataset.roleId);
+  if(node&&!role)return;
+  drag={id:event.pointerId,x:event.clientX,y:event.clientY,cx:camera.x,cy:camera.y,scale:camera.scale,node,moved:false};
+  if(role){
+    drag.key=rolePositionKey(data,role);drag.origin=graph.positions[role.id];
+    drag.base={...autoLayout,positions:graph.positions};
+  }
+});
+viewport.addEventListener('pointermove',event=>{
+  if(!drag||event.pointerId!==drag.id)return;
+  const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+  if(!drag.moved){
+    if(Math.abs(dx)+Math.abs(dy)<=4)return;
+    drag.moved=true;takeCameraControl();
+    try{viewport.setPointerCapture(event.pointerId);}catch{}
+    viewport.classList.add('dragging');drag.node?.classList.add('role-moving');
+  }
+  event.preventDefault();
+  if(drag.node){
+    manualPositions.set(drag.key,movedRolePosition(drag.origin,dx,dy,drag.scale));
+    paintLayout(layoutManualRoles(data,drag.base,manualPositions),true);
+  }else{
+    camera.x=drag.cx+dx;camera.y=drag.cy+dy;applyCamera();
+  }
+});
+viewport.addEventListener('click',event=>{
+  if(!event.target.closest('button,input,select,a,summary,.flow-node,.edge-lens,.canvas-top,.canvas-search')){
+    if(!$('edge-lens').hidden)$('edge-lens').hidden=true;else if(selected)closeRole();
+  }
+});
+new ResizeObserver(()=>{viewport.style.setProperty('--canvas-height',viewport.clientHeight+'px');if(graph)scheduleLayout();}).observe(viewport);
 function toggleSearch(force=!searchOpen){
   searchOpen=force;$('search-control').hidden=!searchOpen;$('toggle-search').setAttribute('aria-expanded',searchOpen);
   if(searchOpen)$('search').focus();else{query='';$('search').value='';updateSearch();drawEdges();$('toggle-search').focus();}
@@ -439,17 +540,65 @@ new ResizeObserver(renderChart).observe($('time-chart'));
 
 const workflowDialog=$('workflow-dialog'),workflowGraph=$('workflow-graph'),workflowPane=$('workflow-detail');
 const technicalDialog=$('runtime-technical-dialog');
+const idTooltip=$('runtime-id-tooltip');
+let idTooltipTrigger=null;
+function identityValue(button){
+  const task=data.tasks.find(item=>item.uiIndex===Number(button.dataset.copyTask));
+  return task?runtimeIdentity(button.dataset.copyKind,task,data.tasks):null;
+}
+function hideIdentity(){
+  if(idTooltipTrigger)idTooltipTrigger.removeAttribute('aria-describedby');
+  if(idTooltip.showPopover&&idTooltip.matches(':popover-open'))idTooltip.hidePopover();
+  idTooltipTrigger=null;
+}
+function showIdentity(button,feedback=''){
+  const id=identityValue(button);
+  if(!id||!button.isConnected)return;
+  button.setAttribute('aria-description',id);
+  if(!idTooltip.showPopover){button.title=feedback?feedback+' · '+id:id;return;}
+  if(idTooltipTrigger!==button){
+    hideIdentity();idTooltipTrigger=button;
+    (button.closest('dialog')??document.body).append(idTooltip);
+    button.setAttribute('aria-describedby','runtime-id-tooltip');
+    idTooltip.showPopover();
+  }
+  idTooltip.textContent=feedback?`${feedback} · ${id}`:id;
+  const box=button.getBoundingClientRect();
+  idTooltip.style.left=Math.max(8,Math.min(box.left,innerWidth-idTooltip.offsetWidth-8))+'px';
+  idTooltip.style.top=(box.bottom+5+idTooltip.offsetHeight<=innerHeight?box.bottom+5:Math.max(8,box.top-idTooltip.offsetHeight-5))+'px';
+}
+async function copyIdentity(button){
+  const id=identityValue(button);
+  if(!id)return;
+  let feedback='已复制 ID';
+  try{await navigator.clipboard.writeText(id);}catch{feedback='复制 ID 失败';}
+  announce(feedback);
+  if(button.matches(':focus,:hover'))showIdentity(button,feedback);
+}
+for(const type of ['pointerover','focusin'])document.addEventListener(type,event=>{
+  const button=event.target.closest('[data-copy-task]');
+  if(button&&idTooltipTrigger!==button)showIdentity(button);
+});
+document.addEventListener('pointerout',event=>{
+  const button=event.target.closest('[data-copy-task]');
+  if(button===idTooltipTrigger&&button&&!button.contains(event.relatedTarget)&&button!==document.activeElement)hideIdentity();
+});
+document.addEventListener('focusout',event=>{
+  if(event.target===idTooltipTrigger&&!idTooltipTrigger.matches(':hover'))hideIdentity();
+});
+window.addEventListener('scroll',()=>{if(idTooltipTrigger)hideIdentity();},true);
+
 let technicalTrigger=null;
 function openRuntimeTechnical(trigger){
-  const keys=[['task',trigger.dataset.techTask],['call',trigger.dataset.techCall],['stage',trigger.dataset.techStage]];
+  const keys=[['task',trigger.dataset.techTask],['assignment',trigger.dataset.techAssignment],['call',trigger.dataset.techCall],['stage',trigger.dataset.techStage]];
   const entry=keys.find(([,value])=>value!==undefined);
   if(!entry)return false;
   const [kind,key]=entry;
-  const item=kind==='task'?data.tasks.find(task=>task.uiIndex===Number(key)):kind==='call'?data.calls.find(call=>call.uiIndex===Number(key)):
-    workflowStages(workflowDefinition,observation.snapshot,data.tasks).find(stage=>stage.id===key);
+  const item=kind==='task'||kind==='assignment'?data.tasks.find(task=>task.uiIndex===Number(key)):kind==='call'?data.calls.find(call=>call.uiIndex===Number(key)):
+    workflowStages(workflowDefinition,data.snapshot,data.tasks).find(stage=>stage.id===key);
   if(!item)return false;
-  technicalTrigger=trigger;
-  $('runtime-technical-title').textContent=item.name??'调用技术详情';
+  hideIdentity();technicalTrigger=trigger;
+  $('runtime-technical-title').textContent=kind==='assignment'?'派单指令':item.name??'调用技术详情';
   $('runtime-technical-content').innerHTML=runtimeTechnicalMarkup(kind,item,data);
   technicalDialog.showModal();
   return true;
@@ -461,7 +610,7 @@ technicalDialog.addEventListener('close',()=>{
 });
 function renderWorkflow(){
   $('workflow-source').innerHTML=runtimeStatusMarkup(observation);
-  const stages=workflowStages(workflowDefinition,observation.snapshot,liveMode?data.tasks:[]);
+  const stages=workflowStages(workflowDefinition,data.snapshot,liveMode?data.tasks:[]);
   const graphMarkup=workflowDiagram(stages,workflowSelection,workflowCompact.matches?3:5);
   if(graphMarkup!==workflowGraphMarkup){
     const focusStage=document.activeElement?.dataset.workflowStage;
@@ -470,6 +619,7 @@ function renderWorkflow(){
   }
   const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),liveMode?data.tasks:[]);
   if(detailMarkup!==workflowDetailMarkup){workflowPane.innerHTML=detailMarkup;workflowDetailMarkup=detailMarkup;}
+  if(idTooltipTrigger&&!idTooltipTrigger.isConnected)hideIdentity();
 }
 $('open-workflow').addEventListener('click',()=>{
   renderWorkflow();workflowDialog.showModal();$('open-workflow').setAttribute('aria-expanded','true');
@@ -488,18 +638,23 @@ function updateRuntime(){
   if(status.innerHTML!==markup)status.innerHTML=markup;
   if(workflowDialog.open)renderWorkflow();
 }
+function applyRuntimeObservation(){
+  if(activePointer!==null){runtimeDeferred=true;return;}
+  runtimeDeferred=false;
+  const snapshot=observation.snapshot;
+  const key=snapshot?JSON.stringify({...snapshot,at:null}):null;
+  if(key!==fleetKey){
+    if(snapshot?.source_id!==data.sourceId){selected=null;pending=data.sourceId?null:'fit';savedCamera=null;}
+    data=runtimeFleet(snapshot,workflowDefinition);fleetKey=key;render();
+  }
+  updateRuntime();
+}
 async function refreshRuntime(){
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),4500);
   observation=await fetchRuntime(()=>fetch('/api/runtime',{cache:'no-store',signal:controller.signal}),observation.snapshot);
   clearTimeout(timeout);
-  const snapshot=observation.snapshot;
-  const key=snapshot?JSON.stringify({...snapshot,at:null}):null;
-  if(key!==fleetKey){
-    if(snapshot?.source_id!==data.sourceId){selected=null;pending='fit';savedCamera=null;}
-    data=runtimeFleet(snapshot,workflowDefinition);fleetKey=key;render();
-  }
-  updateRuntime();setTimeout(refreshRuntime,5000);
+  applyRuntimeObservation();setTimeout(refreshRuntime,5000);
 }
 
 render();

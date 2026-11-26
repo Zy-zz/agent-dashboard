@@ -22,6 +22,17 @@ UNSAFE = "raw-fixture-field-to-omit"
 WORKFLOW = json.loads(collector.WORKFLOW.read_text(encoding="utf-8"))
 
 
+DISPATCH = r"Check the workspace in C:\fixture\private folder."
+CONTEXT = "44444444-4444-4444-8444-444444444444"
+MESSAGE = "55555555-5555-4555-8555-555555555555"
+
+
+def inbound(task_id, mode, text, **control):
+    return {"kind": "message", "role": "user", "taskId": task_id, "contextId": CONTEXT,
+            "messageId": MESSAGE, "metadata": {"runtime": {"mode": mode, **control}},
+            "parts": [{"kind": "text", "text": text}, {"kind": "data", "data": {"ignored": UNSAFE}}]}
+
+
 def synthetic_snapshot():
     at = collector.utc_now()
     return {
@@ -38,20 +49,20 @@ def synthetic_snapshot():
         ],
         "tasks": [
             {
-                "id": TASK,
-                "metadata": {"owner": "worker-03", "source_peer": "governor",
+                "kind": "task", "id": TASK, "contextId": CONTEXT,
+                "metadata": {"owner": "worker-03", "source_peer": "governor", "execution_backend": "codex-cli",
                              "callback_peer": "governor", "stage": "P0",
                              "task_type": "implementation", "runs": [UNSAFE]},
-                "history": [{"parts": [{"text": UNSAFE}]}],
+                "history": [inbound(TASK, "task", DISPATCH, stage="P0", task_type="implementation")],
                 "status": {"state": "completed", "timestamp": at, "message": UNSAFE},
                 "artifacts": [{"artifactId": ARTIFACT, "name": UNSAFE,
                                "parts": [{"text": UNSAFE}]}],
             },
             {
-                "id": CALLBACK,
-                "metadata": {"owner": "governor", "source_peer": "worker-03",
+                "kind": "task", "id": CALLBACK, "contextId": CONTEXT,
+                "metadata": {"owner": "governor", "source_peer": "worker-03", "execution_backend": "codex-cli",
                              "source_task_id": TASK, "task_type": "implementation"},
-                "history": [{"metadata": {"runtime": {"mode": "notification"}}, "parts": [UNSAFE]}],
+                "history": [inbound(CALLBACK, "notification", "A2A task update: " + UNSAFE)],
                 "status": {"state": "working", "timestamp": at},
             },
         ],
@@ -102,6 +113,51 @@ class CollectorCheck(unittest.TestCase):
         self.assertIsNone(receipt["verified_model"])
         self.assertEqual(receipt["requested_model"], "gpt-6.2-sol")
 
+
+    def test_original_dispatch_and_callback_provenance(self):
+        source = synthetic_snapshot()
+        raw = source["tasks"][0]
+        original = raw["history"][0]
+        raw["history"] = [
+            {**original, "role": "developer", "parts": [{"kind": "text", "text": UNSAFE}]},
+            {**original, "contextId": "unrelated-context", "parts": [{"kind": "text", "text": UNSAFE}]},
+            {**original, "parts": [*original["parts"], {"kind": "data", "data": {"stderr": UNSAFE}}]},
+            {**original, "metadata": {"runtime": {"mode": "note"}}, "parts": [{"kind": "text", "text": UNSAFE}]},
+            {**original, "parts": [{"kind": "text", "text": UNSAFE}]},
+        ]
+        tasks = collector.project(source, WORKFLOW)["tasks"]
+        self.assertEqual(tasks[0]["assignment"], {"text": DISPATCH, "redacted": False, "truncated": False})
+        self.assertNotIn("assignment", tasks[1])
+        self.assertEqual(tasks[1]["type"], "callback")
+        self.assertNotIn(UNSAFE, json.dumps(tasks))
+
+        first_note = {**original, "metadata": {"runtime": {"mode": "note"}}}
+        raw["history"] = [first_note, original]
+        self.assertNotIn("assignment", collector.project(source, WORKFLOW)["tasks"][0])
+        raw["history"] = [{**original, "parts": [{"kind": "text", "text": []}]}]
+        self.assertNotIn("assignment", collector.project(source, WORKFLOW)["tasks"][0])
+
+    def test_dispatch_redaction_and_bounds(self):
+        tokens = ("fixture-plaintext-value", "fixture-quoted-value", "fixture-suffix",
+                  "fixture-bearer-value", "fixture-env-value", "fixture-json-value", "fixture-key-body")
+        text = (DISPATCH + '\nAuthorization: Bearer ' + tokens[3] +
+                '\nOPENAI_API_KEY=' + tokens[0] + '\n--password "' + tokens[1] + r'\"' + tokens[2] + '"' +
+                '\n<environment_context>' + tokens[4] + '</environment_context>' +
+                '\n' + chr(96)*3 + 'json\n{"config": {"enabled": "' + tokens[5] + '"}}\n' + chr(96)*3 +
+                '\n-----BEGIN PRIVATE KEY-----\n' + tokens[6] + '\n-----END PRIVATE KEY-----')
+        assignment = collector.dispatch_text([{"kind": "text", "text": text}])
+        self.assertTrue(assignment["redacted"])
+        self.assertFalse(assignment["truncated"])
+        self.assertIn(DISPATCH, assignment["text"])
+        for token in tokens:
+            self.assertNotIn(token, assignment["text"])
+        for text in ['{"a2a_task_id":"fixture","new_messages":[]}', 'A2A task update: fixture',
+                     '{"payload":[{"environment":{"key":"fixture"}}]}', '{"role":"developer","content":"fixture"}']:
+            self.assertIsNone(collector.dispatch_text([{"kind": "text", "text": text}]))
+        limit = collector.ASSIGNMENT_LIMIT
+        self.assertEqual(collector.dispatch_text([{"kind": "text", "text": "a"*(limit+1)}]),
+                         {"text": "a"*limit, "redacted": False, "truncated": True})
+        self.assertIsNone(collector.dispatch_text([{"kind": "text", "text": "a"*(collector.ASSIGNMENT_SCAN_LIMIT+1)}]))
 
     def test_optional_task_labels(self):
         source = synthetic_snapshot()

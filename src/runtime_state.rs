@@ -90,6 +90,8 @@ struct Task {
     title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignment: Option<Assignment>,
     state: String,
     created_at: Option<String>,
     updated_at: Option<String>,
@@ -98,6 +100,14 @@ struct Task {
     review_of_task_id: Option<String>,
     callback_peer: Option<String>,
     artifact_ids: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Assignment {
+    text: String,
+    redacted: bool,
+    truncated: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -222,6 +232,16 @@ fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
         for task in &mut snapshot.tasks {
             task.title = task.title.take().filter(|value| safe_task_text(value, 72));
             task.summary = task.summary.take().filter(|value| safe_task_text(value, 200));
+            let is_callback = task.task_type.as_deref() == Some("callback");
+            task.assignment = task.assignment.take().filter(|assignment| {
+                !is_callback
+                    && !assignment.text.trim().is_empty()
+                    && assignment.text.chars().count() <= 6000
+                    && assignment.text.chars().all(|c| {
+                        c == '\n' || c == '\t' || (!c.is_control()
+                            && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+                    })
+            });
         }
     }
     Ok((state, modified))

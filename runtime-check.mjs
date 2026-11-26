@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
   callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
-  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeChartSeries,
+  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeChartSeries,runtimeIdentity,runtimeAssignment,assignmentPreview,
 } from './src/runtime.mjs';
 
 const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -13,6 +13,7 @@ const at = new Date(now).toISOString();
 const worker = '11111111-1111-4111-8111-111111111111';
 const callback = '22222222-2222-4222-8222-222222222222';
 const artifact = '33333333-3333-4333-8333-333333333333';
+const sourceId = '44444444-4444-4444-8444-444444444444';
 const receipt = String.raw`C:\Users\Administrator\a2a-stacks\vasp-personal\runs\worker-03\${worker}\1\invocation.json`;
 const gates = Object.fromEntries(definition.map(({id}) => [id,{decision:'unknown',at:null,review_task_id:null,evidence:[]}]));
 const snapshot = {
@@ -21,7 +22,8 @@ const snapshot = {
   agents:[{id:'governor',role:'coordination'},{id:'worker-03',role:'dashboard-implementation'}],
   tasks:[
     {id:worker,stage:'P0',type:'implementation',state:'completed',owner:'worker-03',source_peer:'governor',
-      callback_peer:'governor',created_at:at,updated_at:at,artifact_ids:[artifact],title:'验证实时看板',summary:'核对调用和工作流。'},
+      callback_peer:'governor',source_task_id:sourceId,created_at:at,updated_at:at,artifact_ids:[artifact],title:'验证实时看板',summary:'核对调用和工作流。',
+      assignment:{text:'\nInspect <img src=x onerror=fixture>\nSecond line.\n\nKeep longer private view.',redacted:true,truncated:false}},
     {id:callback,stage:null,type:'callback',state:'working',owner:'governor',source_peer:'worker-03',
       source_task_id:worker,updated_at:at,artifact_ids:[]},
   ],
@@ -77,6 +79,25 @@ for(const value of [worker,callback,artifact,receipt])assert.ok(!markup.includes
 const named = fleet.tasks.find(task=>task.owner==='worker-03');
 assert.match(markup,/验证实时看板.*核对调用和工作流/);
 const tech=runtimeTechnicalMarkup('task',named,fleet).replaceAll('&amp;','&');
+const dispatch=runtimeAssignment(named,fleet.tasks);
+assert.equal(dispatch.original.source_peer,'governor');
+assert.deepEqual(assignmentPreview(dispatch.text),{text:'Inspect <img src=x onerror=fixture>\nSecond line.',more:true});
+assert.equal(runtimeIdentity('task',named,fleet.tasks),worker);
+assert.equal(runtimeIdentity('source',named,fleet.tasks),sourceId);
+assert.equal(runtimeIdentity('callback',named,fleet.tasks),callback);
+assert.match(markup,/data-copy-kind="task".*data-copy-kind="source".*data-copy-kind="callback"/s);
+assert.match(markup,/Inspect &lt;img src=x onerror=fixture&gt;/);
+assert.doesNotMatch(markup,/<img src=x|longer private view/);
+assert.ok(!markup.includes(sourceId));
+for(const [,shown] of markup.matchAll(/<time[^>]*>([^<]+)<\/time>/g))assert.doesNotMatch(shown,/\d{2}:\d{2}:\d{2}|T\d{2}:/);
+const larger=runtimeTechnicalMarkup('assignment',named,fleet);
+assert.match(larger,/&lt;img src=x onerror=fixture&gt;.*longer private view/s);
+assert.match(larger,/含已遮盖内容/);
+const receiptTask=fleet.tasks.find(task=>task.type==='callback');
+assert.equal(runtimeAssignment(receiptTask,fleet.tasks).original,named);
+assert.equal(runtimeAssignment({...receiptTask,owner:'worker-01'},fleet.tasks),null);
+const callbackMarkup=runtimeRoleMarkup(fleet.roles[0],fleet,{expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
+assert.match(callbackMarkup,/关联原派单<\/b> · governor · 验证实时看板/);
 for(const value of [worker,callback,artifact,receipt])assert.ok(tech.includes(value));
 
 const legacy = structuredClone(snapshot);
@@ -130,7 +151,7 @@ for (const columns of [5,3]) {
   assert.match(graph,/data-workflow-edge="P0-P1" x1="191" y1="48" x2="209" y2="48"/);
 }
 const details = workflowDetail(stages[0],fleet.tasks);
-assert.match(details,/验收条件.*前置阶段.*已分配的 CLI 任务.*验证实时看板.*CLI 已完成.*证据/);
+assert.match(details,/验收条件.*前置阶段.*已分配的 CLI 任务.*验证实时看板.*CLI 已完成.*证据/s);
 assert.match(workflowDetail(stages[12]),/P12 Windows 自用交付.*计划中.*前置阶段.*P11/);
 assert.doesNotMatch(details,/<details|<summary/);
 for(const value of [worker,callback,artifact,receipt])assert.ok(!details.includes(value));
@@ -161,7 +182,12 @@ if (process.argv[2]) {
   const measured = realFleet.calls.filter(call=>runtimeCallRate(call)!==null);
   assert.ok(measured.some(call=>call.attribution.basis==='session_delta'));
   assert.match(runtimeSummaryMarkup(realFleet), /调用平均 TPS（含工具\/等待） <strong>[\d.]+<\/strong>.*费用 <strong>未知/);
-  assert.ok(realFleet.tasks.some(task=>task.name==='接入 Windows 实时看板'));
+  const original=realFleet.tasks.find(task=>task.name==='接入 Windows 实时看板');
+  assert.equal(runtimeAssignment(original,realFleet.tasks).original.source_peer,'governor');
+  assert.ok(runtimeAssignment(original,realFleet.tasks).text.includes(String.raw`C:\Users\Administrator\agent-dashboard`));
+  const linked=realFleet.tasks.find(task=>task.type==='callback'&&task.source_task_id===original.task_id);
+  assert.equal(runtimeAssignment(linked,realFleet.tasks).original,original);
+  console.log('PASS: real legacy dispatch retains its private workspace path and linked callback provenance.');
   const verified=measured.find(call=>call.peer==='governor'&&call.attribution.basis==='session_delta');
   console.log(`Observed one resumed governor call: ${verified.attribution.tokens.output_tokens} attributable output tokens / ${verified.attribution.elapsed_ms} ms = ${runtimeCallRate(verified).toFixed(3)} invocation-average tok/s. Rates available for ${measured.length}/${realFleet.calls.length} receipts.`);
   console.log(`PASS: real ${real.source_id} at ${real.at}, ${real.agents.length} agents, ${real.tasks.length} tasks, ${real.invocations.length} receipts; P0 gate ${real.gates.P0.decision}.`);

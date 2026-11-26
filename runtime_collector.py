@@ -28,6 +28,38 @@ USAGE = (
     "output_tokens", "reasoning_output_tokens",
 )
 
+
+ASSIGNMENT_LIMIT = 6000
+ASSIGNMENT_SCAN_LIMIT = 64000
+ASSIGNMENT_BUDGET = 384 * 1024
+HIDDEN = "[已隐藏]"
+INTERNAL_BLOCK = re.compile(
+    r"(?is)<(system|developer|environment_context|environment|config|auth|stderr|logs?)\b[^>]*>"
+    r".*?(?:</\1\s*>|\Z)"
+)
+INTERNAL_FENCE = re.compile(r"(?ims)^[ \t]*\x60{3}(?:env|dotenv|config|auth|stderr|logs?)\b[^\n]*\n.*?(?:^[ \t]*\x60{3}[ \t]*(?=\n|\Z)|\Z)")
+SENSITIVE_LINE = re.compile(r"(?im)^([ \t]*(?:proxy-authorization|authorization|(?:set-)?cookie|stderr)\s*:[ \t]*)[^\n]+")
+PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.IGNORECASE)
+CREDENTIAL = r"(?:[a-z0-9_-]*[-_])?(?:pass(?:word|wd|phrase)?|token|secret|api[-_]?key|private[-_]?key|credential|authorization|cookie)"
+CREDENTIAL_VALUE = r"""(?:"(?:\\[^\n]|[^"\\\n])*(?:"|(?=\n|\Z))|'(?:\\[^\n]|[^'\\\n])*(?:'|(?=\n|\Z))|\x60[^\x60\n]*(?:\x60|(?=\n|\Z))|[^\s,;}\]]+)"""
+CREDENTIAL_PAIR = re.compile(r"(?i)((?<![a-z0-9_-])" + CREDENTIAL + r"""["']?[ \t]*[:=][ \t]*)""" + CREDENTIAL_VALUE)
+CREDENTIAL_FLAG = re.compile(r"(?i)((?<![a-z0-9_-])--" + CREDENTIAL + r"[ \t]+)" + CREDENTIAL_VALUE)
+AUTH_VALUE = re.compile(r"\b(?:Bearer|Basic)[ \t]+[A-Za-z0-9_+/=.-]{4,}", re.IGNORECASE)
+URL_USERINFO = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@")
+KNOWN_SECRET = re.compile(
+    r"\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9_]{10,}|"
+    r"github_pat_[A-Za-z0-9_]{10,}|xox[baprs]-[A-Za-z0-9-]{10,}|"
+    r"(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{30,}|"
+    r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"
+)
+
+INTERNAL_KEYS = {"environment", "environment_context", "config", "auth", "messages",
+                 "history", "system", "developer", "argv", "stderr", "stdout"}
+STRUCTURED_FENCE = re.compile(r"(?ims)^[ \t]*\x60{3}(?:json|ya?ml)\b[^\n]*\n(.*?)^[ \t]*\x60{3}[ \t]*(?=\n|\Z)")
+INTERNAL_KEY_LINE = re.compile(r"(?im)^[ \t]*[\"']?(?:environment(?:_context)?|config|auth|messages|history|system|developer|argv|stderr|stdout)[\"']?[ \t]*:")
+
+CONTROL_TEXT = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
 DISPLAY_LIMITS = {"title": 72, "summary": 200}
 DISPLAY_CHARS = re.compile(r"[A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]+")
 DISPLAY_PRIVATE = re.compile(
@@ -114,21 +146,104 @@ def display_text(value, limit):
     return label
 
 
+
+def dispatch_message(raw, meta):
+    """Find the original linked inbound message, never promote an appended note."""
+    task_id = match(raw.get("id"), UUID)
+    context = match(raw.get("contextId"), UUID)
+    if (raw.get("kind") != "task" or not task_id or not context
+            or not match(meta.get("owner"), PEER) or not match(meta.get("source_peer"), rf"{PEER}|operator")
+            or meta.get("execution_backend") != "codex-cli"):
+        return None, None
+    for message in map(object_fields, entries(raw.get("history"))):
+        if (message.get("kind") != "message" or message.get("role") != "user"
+                or message.get("taskId") != task_id or message.get("contextId") != context):
+            continue
+        control = object_fields(object_fields(message.get("metadata")).get("runtime"))
+        mode = control.get("mode")
+        if mode == "notification":
+            return "callback", None
+        if (mode != "task" or not match(message.get("messageId"), UUID) or control.get("gate_decision")
+                or control.get("stage") != meta.get("stage")
+                or control.get("task_type", "implementation") != meta.get("task_type")
+                or control.get("review_of_task_id") != meta.get("review_of_task_id")):
+            return None, None
+        return None, dispatch_text(message.get("parts"))
+    return None, None
+
+
+def internal_payload(text):
+    compact = text.lstrip()
+    if not compact.startswith(("{", "[")):
+        return False
+    try:
+        document = json.loads(compact)
+    except (ValueError, RecursionError):
+        return False
+    pending = [document]
+    while pending:
+        row = pending.pop()
+        if isinstance(row, dict):
+            if INTERNAL_KEYS.intersection(row) or row.get("role") in ("system", "developer"):
+                return True
+            pending.extend(row.values())
+        elif isinstance(row, list):
+            pending.extend(row)
+    return False
+
+
+def dispatch_text(parts):
+    text_parts = []
+    size = 0
+    for part in map(object_fields, entries(parts)):
+        if part.get("kind") != "text":
+            continue
+        text = part.get("text")
+        if not isinstance(text, str):
+            return None
+        size += len(text) + 1
+        if size > ASSIGNMENT_SCAN_LIMIT:
+            return None
+        text_parts.append(text)
+    text = "\n".join(text_parts).replace("\r\n", "\n").replace("\r", "\n")
+    text = text.encode("utf-8", errors="replace").decode("utf-8")
+    if not text.strip():
+        return None
+    # The runtime's composed launch input is not a dispatch, even if pasted into one.
+    if (('"a2a_task_id"' in text and '"new_messages"' in text) or text.lstrip().startswith("A2A task update:")
+            or internal_payload(text)):
+        return None
+
+    safe = STRUCTURED_FENCE.sub(
+        lambda block: HIDDEN if internal_payload(block[1]) or INTERNAL_KEY_LINE.search(block[1]) else block[0], text)
+    changed = safe != text
+    text = safe
+    rules = (
+        (INTERNAL_BLOCK, HIDDEN), (INTERNAL_FENCE, HIDDEN), (PRIVATE_KEY, HIDDEN),
+        (SENSITIVE_LINE, r"\1" + HIDDEN), (CREDENTIAL_PAIR, r"\1" + HIDDEN),
+        (CREDENTIAL_FLAG, r"\1" + HIDDEN), (URL_USERINFO, r"\1" + HIDDEN + "@"),
+        (AUTH_VALUE, HIDDEN), (KNOWN_SECRET, HIDDEN), (CONTROL_TEXT, HIDDEN),
+    )
+    for pattern, replacement in rules:
+        text, count = pattern.subn(replacement, text)
+        changed = changed or bool(count)
+    return {"text": text[:ASSIGNMENT_LIMIT], "redacted": changed, "truncated": len(text) > ASSIGNMENT_LIMIT}
+
+
 def task_summary(raw):
     meta = object_fields(raw.get("metadata"))
     status = object_fields(raw.get("status"))
-    history = entries(raw.get("history"))
-    first = object_fields(history[0]) if history else {}
-    mode = object_fields(object_fields(first.get("metadata")).get("runtime")).get("mode")
+    origin, assignment = dispatch_message(raw, meta)
     artifacts = (match(object_fields(item).get("artifactId"), UUID) for item in entries(raw.get("artifacts")))
     labels = {key: text for key, limit in DISPLAY_LIMITS.items()
               if (text := display_text(meta.get(key), limit)) is not None}
     return {
         **labels,
+        **({"assignment": assignment} if assignment else {}),
         "id": match(raw.get("id"), UUID),
         "owner": match(meta.get("owner"), PEER),
         "stage": choice(meta.get("stage"), STAGES),
-        "type": "callback" if mode == "notification" else choice(meta.get("task_type"), TYPES),
+        "type": origin or choice(meta.get("task_type"), TYPES),
         "state": choice(status.get("state"), STATES) or "unknown",
         "created_at": utc_stamp(meta.get("created_at")),
         "updated_at": utc_stamp(status.get("timestamp")),
@@ -312,6 +427,14 @@ def project(snapshot, workflow):
         raise InvalidSnapshot("governor missing")
 
     tasks = [task_summary(task) for task in map(object_fields, raw["tasks"])]
+    budget = ASSIGNMENT_BUDGET
+    for task in sorted(tasks, key=lambda task: task["created_at"] or "", reverse=True):
+        if "assignment" in task:
+            size = len(json.dumps(task["assignment"], ensure_ascii=False).encode("utf-8", errors="replace"))
+            if size > budget:
+                del task["assignment"]
+            else:
+                budget -= size
     task_owners = {task["id"]: task["owner"] for task in tasks}
     if len(task_owners) != len(tasks) or any(not task["id"] or task["owner"] not in peers for task in tasks):
         raise InvalidSnapshot("invalid task list")

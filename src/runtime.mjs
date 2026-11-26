@@ -31,8 +31,13 @@ const runPattern = /^vasp-personal(?:-[a-z0-9-]{1,24})?$/;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const has = (record, key) => Object.hasOwn(record, key);
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
-const localTime = new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-const clock = value => stamp(value) ? `<time datetime="${esc(value)}" title="${esc(value)}">${esc(localTime.format(new Date(value)))}</time>` : '时间未知';
+const localTime = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const localDateTime = new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function clock(value){
+  if(!stamp(value))return '时间未知';
+  const date=new Date(value),day=date.toDateString()===new Date().toDateString();
+  return `<time datetime="${esc(value)}" title="${esc(localDateTime.format(date))}">${esc((day?localTime:localDateTime).format(date))}</time>`;
+}
 
 export const runtimeRateLabel = '调用平均 TPS（含工具/等待）';
 const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值'};
@@ -48,6 +53,7 @@ const legacyP0Names = {
   'worker-03:implementation:3676cd87-639b-4dcb-9bf7-fe58b7e2d77c':'接入 Windows 实时看板',
   'worker-03:implementation:ffc5d3cd-09cd-40e1-84cd-6b8500732c7b':'稳定总流程详情布局',
   'worker-03:implementation:782accd4-9f38-4935-82aa-803467212a16':'改进看板手势、用量、任务显示和箭头',
+  'worker-03:implementation:cb239f3d-84fa-46b4-b617-3f231ae96efc':'稳定画布交互并显示原始派单',
 };
 
 function safeDisplay(value, limit){
@@ -284,20 +290,71 @@ function taskActivity(task){
   return `${task.type==='review'?'审查':'执行'}回执已登记 · ${count} 份结果引用`;
 }
 
-function runtimeTaskList(tasks, allTasks){
-  if(!tasks.length)return '<p class="runtime-none">暂无已分配任务</p>';
-  return `<ul class="runtime-items">${tasks.map(task=>{
-    const source=allTasks.find(item=>runtimeTaskId(item)===task.source_task_id&&item.owner===task.source_peer);
-    const callback=callbackSummary(task,allTasks);
-    return `<li><div class="runtime-task-line"><strong>${esc(task.name)} · ${esc(task.owner)}</strong>${taskStateMarkup(task)}</div>`+
-      (task.description?`<div>${esc(task.description)}</div>`:'')+
-      `<div>${taskActivity(task)} · 更新 ${clock(task.updated_at)}</div>`+
-      (task.source_peer?`<div>来源 ${esc(task.source_peer)}${source?' · '+esc(source.name):task.source_task_id?' · 来源任务名称未记录':''}</div>`:'')+
-      (callback?`<div>完成回调 ${esc(callback)}</div>`:'')+
-      `<button class="runtime-tech-button" data-tech-task="${task.uiIndex}">任务技术详情</button></li>`;
-  }).join('')}</ul>`;
+export function runtimeIdentity(kind, task, tasks){
+  const value=kind==='task'?runtimeTaskId(task):kind==='source'?task.source_task_id:
+    kind==='callback'?runtimeTaskId(callbackReceipt(task,tasks)??{}):null;
+  return typeof value==='string'&&taskPattern.test(value)?value:null;
 }
 
+function identityButton(kind,task,tasks){
+  if(!runtimeIdentity(kind,task,tasks))return '';
+  const label={task:'任务 ID',source:'来源任务 ID',callback:'回调任务 ID'}[kind];
+  return `<button type="button" class="runtime-id-button" data-copy-task="${task.uiIndex}" data-copy-kind="${kind}" aria-label="复制${label}">`+
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>';
+}
+
+export function runtimeAssignment(task,tasks){
+  const original=task.type==='callback'?tasks.find(source=>source.type!=='callback'&&runtimeTaskId(source)===task.source_task_id&&
+    source.owner===task.source_peer&&source.callback_peer===task.owner):task;
+  const assignment=original?.assignment;
+  if(typeof assignment?.text!=='string'||!assignment.text.trim()||Array.from(assignment.text).length>6000)return null;
+  return {original,text:assignment.text,redacted:assignment.redacted===true,truncated:assignment.truncated===true};
+}
+
+export function assignmentPreview(text){
+  const lines=text.split('\n');
+  const start=lines.findIndex(line=>line.trim());
+  if(start<0)return {text:'',more:false};
+  let end=start;
+  while(end<lines.length&&end<start+3&&lines[end].trim())end++;
+  const paragraph=Array.from(lines.slice(start,end).join('\n'));
+  return {text:paragraph.slice(0,220).join(''),more:paragraph.length>220||lines.slice(end).some(line=>line.trim())};
+}
+
+function assignmentNotices(assignment){
+  return [assignment.redacted?'含已遮盖内容':'',assignment.truncated?'已截断':''].filter(Boolean).join(' · ');
+}
+
+function assignmentCard(task,tasks){
+  const assignment=runtimeAssignment(task,tasks);
+  if(!assignment)return '<div class="runtime-assignment-unavailable">派单指令不可用</div>';
+  const preview=assignmentPreview(assignment.text);
+  const label=task.type==='callback'?'关联原派单':'派单指令';
+  const author=assignment.original.source_peer??'来源未知';
+  const notices=assignmentNotices(assignment);
+  return `<div class="runtime-assignment"><b>${label}</b> · ${esc(author)}`+
+    (task.type==='callback'?' · '+esc(assignment.original.name):'')+
+    `<div class="runtime-assignment-preview">${esc(preview.text)}${preview.more?'…':''}</div>`+
+    (notices?`<small>${notices}</small>`:'')+
+    `<button type="button" class="runtime-tech-button" data-tech-assignment="${task.uiIndex}">查看派单</button></div>`;
+}
+
+function runtimeTaskList(tasks,allTasks){
+  if(!tasks.length)return '<p class="runtime-none">暂无已分配任务</p>';
+  return `<ul class="runtime-items runtime-task-list">${tasks.map(task=>{
+    const source=allTasks.find(item=>runtimeTaskId(item)===task.source_task_id&&item.owner===task.source_peer);
+    const callback=callbackSummary(task,allTasks);
+    return `<li class="runtime-task-card"><div class="runtime-task-line"><strong>${esc(task.name)}</strong>`+
+      identityButton('task',task,allTasks)+taskStateMarkup(task)+'</div>'+
+      `<div class="runtime-task-meta"><span>${esc(task.owner)}</span>${clock(task.updated_at)}</div>`+
+      `<div class="runtime-task-activity">${taskActivity(task)}</div>`+
+      (task.description?`<div class="runtime-authored-summary">${esc(task.description)}</div>`:'')+
+      (task.source_peer?`<div class="runtime-task-link"><b>来源</b><span>${esc(task.source_peer)}${source?' · '+esc(source.name):task.source_task_id?' · 来源任务名称未记录':''}</span>${identityButton('source',task,allTasks)}</div>`:'')+
+      (callback?`<div class="runtime-task-link"><b>回调</b><span>${esc(callback)}</span>${identityButton('callback',task,allTasks)}</div>`:'')+
+      assignmentCard(task,allTasks)+
+      `<button type="button" class="runtime-tech-button" data-tech-task="${task.uiIndex}">任务技术详情</button></li>`;
+  }).join('')}</ul>`;
+}
 function callLabel(call){
   if(call?.verified_model&&call.verified_effort)return `${call.verified_model} · ${call.verified_effort} · 已验证`;
   if(call?.requested_model||call?.requested_effort)return `${call.requested_model??'模型未知'} · ${call.requested_effort??'力度未知'} · 已请求`;
@@ -345,13 +402,13 @@ export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, mat
     `<section class="node-section section-instances"><h3 class="node-section-title">运行实例</h3><div>${esc(role.peer)} · ${esc(role.brief)}</div></section>`+
     `<section class="node-section section-usage"><h3 class="node-section-title">模型与令牌</h3>${runtimeCalls(role.calls)}</section></div>`:'';
   const overview=showTasks&&!expanded?`<div class="overview-tasks">${tasks.map(task=>
-    `<button class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>`).join('')}</div>`:'';
+    `<div class="runtime-overview-task"><button type="button" class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>${identityButton('task',task,data.tasks)}</div>`).join('')}</div>`:'';
   const latest=role.calls.find(call=>call.finished_at||callUsage(call));
   const counted=callUsage(latest);
   return `<article class="flow-node runtime-role state-${role.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${related?'':'unrelated'} ${matched?'':'search-miss'}" `+
     `data-role-id="${esc(role.id)}" style="--role-accent:${color.accent};--role-line:${color.line}" aria-label="${esc(role.name)} 角色">`+
     `<button class="node-trigger" data-open-role="${esc(role.id)}" aria-expanded="${expanded}" aria-label="${esc(role.name)} 角色详情">`+
-    `<div class="node-head"><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}">${state}</span></div>`+
+    `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}">${state}</span></div>`+
     `<div class="node-current" title="${esc(role.task+' · '+role.brief)}">${esc(role.task)}</div>`+
     `<div class="node-current runtime-model">${esc(callLabel(role.calls[0]))}</div>`+
     `<div class="runtime-card-usage"><span title="${rateBasis}">${runtimeRateLabel} <b>${runtimeRateValue(runtimeCallRate(latest))}</b></span>`+
@@ -367,6 +424,15 @@ function techFields(fields){
 }
 
 export function runtimeTechnicalMarkup(kind, item, data){
+  if(kind==='assignment'){
+    const assignment=runtimeAssignment(item,data.tasks);
+    if(!assignment)return '<p>派单指令不可用</p>';
+    const author=assignment.original.source_peer??'来源未知';
+    const notices=assignmentNotices(assignment);
+    return `<p>派单来源 ${esc(author)} · ${esc(assignment.original.name)} · ${clock(assignment.original.created_at)}</p>`+
+      (notices?`<p>${notices}</p>`:'')+
+      `<pre class="runtime-assignment-full" tabindex="0">${esc(assignment.text)}</pre>`;
+  }
   if(kind==='task'){
     const callback=callbackReceipt(item,data.tasks);
     const calls=data.calls.filter(call=>call.task_id===runtimeTaskId(item));
