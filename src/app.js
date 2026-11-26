@@ -1,6 +1,6 @@
 import {fleetScenario,scopeSummary,roleHasIssue,summary,throughput,evidence,metricSeries} from './model.mjs';
 import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout,zoomCameraAt,wheelCamera,edgeArrowMarker,roleEdgeRoute,rolePositionKey,readRolePositions,movedRolePosition,resetRolePositions,layoutManualRoles,movedRoleEdgeRoute} from './layout.mjs';
-import {fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeIdentity,runtimeRateLabel,runtimeRateValue,runtimeChartSeries,runtimePointLabel,runtimeUsageReadout} from './runtime.mjs';
+import {fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeIdentity,runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout} from './runtime.mjs';
 
 const $=id=>document.getElementById(id);
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -24,7 +24,7 @@ const iconPaths={machine:'<rect x="3" y="3" width="18" height="13" rx="2"/><path
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]||''}</svg>`;
 const palette={lead:{accent:'#886024',line:'#C6AA78'},research:{accent:'#5D6772',line:'#B5BFC9'},build:{accent:'#35529B',line:'#8EADF1'},test:{accent:'#2E756D',line:'#7BC5B8'},verify:{accent:'#685B86',line:'#B9ADD8'},deliver:{accent:'#785574',line:'#C6A4C4'}};
 let searchOpen=false,metricsOpen=!liveMode,chartSelection=null;
-let liveSeries=[],liveChartPin=null;
+let liveSeries=[],liveChartPoints=[],liveChartPin=null,liveChartScope='all';
 let timeSeries=liveMode?[]:metricSeries(data),chartPosition=null,chartDrag=null,chartDragFrame=null;
 
 const openTasks=new Set(),openEvidence=new Set();
@@ -132,7 +132,7 @@ function performLayout(){
   const next=layoutManualRoles(data,autoLayout,manualPositions),wasReady=!!graph;
   let nextCamera=null;
   if(pending?.startsWith('machine:'))nextCamera=machineCamera(pending.slice(8),next);
-  else if(pending==='fit')nextCamera=fittedCamera(next);
+  else if(pending==='fit'||pending==='fit-all')nextCamera=fittedCamera(next,pending==='fit-all');
   else if(pending==='restore'&&savedCamera){nextCamera={...savedCamera};savedCamera=null;}
   else if(pending==='reveal'&&selected)nextCamera=revealedCamera(selected,next);
   pending=null;animateLayout(next);
@@ -284,7 +284,10 @@ document.addEventListener('click',event=>{
   if(b.id==='toggle-search')toggleSearch();
   if(b.id==='toggle-metrics'||b.id==='chart-close')toggleMetrics();
   if(b.id==='chart-reset'){chartSelection=null;liveChartPin=null;updateChartReadout();}
-  if(b.dataset.chartPoint!==undefined){chartSelection=Number(b.dataset.chartPoint);if(liveMode)liveChartPin=liveSeries[chartSelection]?.call.reference??null;updateChartReadout(chartSelection);}
+  if(liveMode&&b.dataset.chartScope!==undefined){
+    liveChartScope=b.dataset.chartScope;liveChartPin=null;chartSelection=null;renderRuntimeChart();
+  }
+  if(b.dataset.chartPoint!==undefined){chartSelection=Number(b.dataset.chartPoint);if(liveMode)liveChartPin=liveChartPoints[chartSelection]?.key??null;updateChartReadout(chartSelection);}
   if(b.id==='fit-view')fitView();if(b.id==='reset-layout')resetLayout();if(b.id==='zoom-in')zoom(1.15);if(b.id==='zoom-out')zoom(1/1.15);
   if(b.id==='toggle-tasks'){showTasks=!showTasks;pending=selected?'reveal':'fit';render();}
 });
@@ -314,7 +317,7 @@ function resetLayout(){
   finishDrag(true);takeCameraControl();freezeLayout();
   resetRolePositions(data,manualPositions);
   const saved=saveRolePositions();
-  scheduleLayout();announce(saved?'已恢复自动布局':'已恢复自动布局，浏览器未保存');
+  pending='fit-all';scheduleLayout();announce(saved?'已重置布局并适应画布':'布局已重置，浏览器未保存');
 }
 function finishDrag(interrupted=false){
   if(!drag)return;
@@ -428,37 +431,43 @@ function bindChartPoints(){
   });
 }
 function updateRuntimeChartReadout(index){
-  const point=index===null?null:liveSeries[index];
-  const readout=runtimeUsageReadout(point?[point.call]:liveSeries.map(sample=>sample.call));
+  const point=index===null?null:liveChartPoints[index];
+  const scope=liveSeries.filter(sample=>liveChartScope==='all'||liveChartScope==='agents'||sample.call.peer===liveChartScope);
+  const stats=point??runtimeUsageStats(scope.map(sample=>sample.call));
+  const readout=runtimeUsageReadout(stats,data.snapshot?.pricing);
   $('chart-tps').textContent=readout.rate;
-  $('chart-tps').closest('.chart-key').title=readout.coverage+'；合计输出 ÷ 对应调用总耗时';
-  $('chart-time').textContent=point?runtimePointLabel(point):readout.coverage;
-  $('runtime-chart-readout').innerHTML=`<div class="runtime-counts">${readout.counts}</div><div class="runtime-chart-note">${point?h(runtimePointLabel(point)):'按回执时间绘制，各点为单次调用。空心标记表示缺少可归因输出或用时。'}</div>`;
+  $('chart-tps').closest('.chart-key').title=readout.rateTitle;
+  $('chart-cost').textContent=readout.cost;
+  $('chart-cost').closest('.chart-key').title=readout.costTitle;
+  $('chart-time').textContent=point?point.name+' · '+new Date(point.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):readout.coverage;
+  $('chart-time').title=point?runtimePointLabel(point,data.snapshot?.pricing):readout.coverage;
   $('chart-reset').hidden=chartSelection===null;
   document.querySelectorAll('[data-chart-point]').forEach(button=>button.setAttribute('aria-pressed',Number(button.dataset.chartPoint)===chartSelection));
+}
+function renderRuntimeLegend(){
+  const host=$('runtime-chart-legend');
+  const choices=runtimeChartChoices(data.roles);
+  if(!choices.some(item=>item.id===liveChartScope)){liveChartScope='all';liveChartPin=null;}
+  const signature=JSON.stringify(choices);
+  if(host.dataset.choices!==signature){
+    host.innerHTML=choices.map(({id,name,color})=>`<button type="button" data-chart-scope="${h(id)}">${color?`<i style="--series-color:${color}" aria-hidden="true"></i>`:''}${h(name)}</button>`).join('');
+    host.dataset.choices=signature;
+  }
+  host.querySelectorAll('[data-chart-scope]').forEach(button=>button.setAttribute('aria-pressed',button.dataset.chartScope===liveChartScope));
 }
 function renderRuntimeChart(skipIfUnchanged=false){
   const range=$('chart-range').value;
   const next=runtimeChartSeries(data.calls,range==='all'?null:Number(range),Date.parse(data.snapshot?.at));
   if(skipIfUnchanged&&next.length===liveSeries.length&&next.every((point,i)=>point.call===liveSeries[i].call))return;
   liveSeries=next;
-  const pin=liveSeries.findIndex(point=>point.call.reference===liveChartPin);
+  renderRuntimeLegend();
+  const host=$('time-chart');
+  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,data.roles,liveChartScope),Math.max(140,host.clientWidth),data.snapshot?.pricing);
+  liveChartPoints=plot.points;
+  const pin=liveChartPoints.findIndex(point=>point.key===liveChartPin);
   if(pin<0)liveChartPin=null;
   chartSelection=pin<0?null:pin;
-  const host=$('time-chart');
-  if(!liveSeries.length){host.textContent='暂无区间调用回执';updateRuntimeChartReadout(null);return;}
-  const width=Math.max(140,host.clientWidth), left=40, right=width-20;
-  const first=Date.parse(liveSeries[0].at), last=Date.parse(liveSeries.at(-1).at);
-  const max=Math.max(1,...liveSeries.map(point=>point.rate??0));
-  const x=point=>first===last?(left+right)/2:left+(right-left)*(Date.parse(point.at)-first)/(last-first);
-  const y=rate=>rate===null?109:93-rate/max*75;
-  const tick=time=>new Date(time).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  const marks=liveSeries.map(point=>`<circle cx="${x(point)}" cy="${y(point.rate)}" r="3.5" class="${point.rate===null?'runtime-chart-gap':'runtime-chart-point'}"><title>${h(runtimePointLabel(point))}</title></circle>`).join('');
-  const hits=liveSeries.map((point,i)=>`<button class="chart-hit" data-chart-point="${i}" style="left:${Math.max(0,x(point)-9)}px;width:18px" aria-pressed="${i===chartSelection}" aria-label="${h(runtimePointLabel(point))}" title="${h(runtimePointLabel(point))}"></button>`).join('');
-  host.innerHTML=`<svg viewBox="0 0 ${width} 140" role="img" aria-label="按回执时间绘制的${runtimeRateLabel}"><title>${runtimeRateLabel}</title>`+
-    `<line x1="${left}" x2="${right}" y1="18" y2="18" class="chart-grid"/><text x="34" y="22" text-anchor="end" class="chart-axis">${runtimeRateValue(max)}</text>`+
-    `<line x1="${left}" x2="${right}" y1="93" y2="93" class="chart-grid"/><text x="34" y="97" text-anchor="end" class="chart-axis">0</text>${marks}`+
-    `<text x="${left}" y="130" class="chart-axis">${h(tick(first))}</text>${last!==first?`<text x="${right}" y="130" text-anchor="end" class="chart-axis">${h(tick(last))}</text>`:''}</svg>${hits}`;
+  host.innerHTML=plot.markup;
   bindChartPoints();updateRuntimeChartReadout(chartSelection);
 }
 function updateChartReadout(index=chartSelection){
@@ -509,8 +518,9 @@ try{const saved=JSON.parse(localStorage.getItem('agent-dashboard-chart-position'
 const from=$('chart-from'),to=$('chart-to');
 if(liveMode){
   $('metrics-dock').hidden=true;$('metrics-dock').classList.add('runtime-live-chart');
-  $('metrics-dock').setAttribute('aria-label','调用用量与平均速率');$('metrics-dock').querySelector('h2').textContent='调用用量与平均速率';
-  $('runtime-chart-readout').hidden=false;$('chart-tps-label').textContent=runtimeRateLabel;
+  $('metrics-dock').setAttribute('aria-label','Agent TPS 与估算 Cost');$('metrics-dock').querySelector('h2').textContent='Agent TPS 与估算 Cost';
+  $('runtime-chart-legend').hidden=false;
+  $('metrics-dock').querySelector('.chart-window-icon').title='Agent 用量趋势';
   $('chart-cost').textContent='未知';$('chart-cost-unit').textContent='USD';
   $('chart-range').innerHTML='<option value="15">最近 15 分钟</option><option value="60">最近 1 小时</option><option value="all" selected>全程</option>';
   $('toggle-metrics').setAttribute('aria-pressed','false');

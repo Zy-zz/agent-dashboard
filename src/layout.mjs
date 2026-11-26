@@ -136,7 +136,12 @@ export function movedRolePosition(origin, dx, dy, scale){
 }
 
 export function resetRolePositions(data, saved){
-  for(const role of data.roles)saved.delete(rolePositionKey(data,role));
+  if(data.sourceId){
+    const scope=JSON.stringify([data.sourceId,data.meta.code]).slice(0,-1)+',';
+    for(const key of saved.keys())if(key.startsWith(scope))saved.delete(key);
+  }else{
+    for(const role of data.roles)saved.delete(rolePositionKey(data,role));
+  }
 }
 
 function enclosingFrame(frame, cards, padding, heading, bottom){

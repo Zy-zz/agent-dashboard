@@ -46,9 +46,10 @@ function clock(value){
   return `<time datetime="${esc(value)}" title="${esc(localDateTime.format(date))}">${esc((day?localTime:localDateTime).format(date))}</time>`;
 }
 
-export const runtimeRateLabel = '调用平均 TPS（含工具/等待）';
+export const runtimeRateLabel = 'TPS';
 const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值'};
-const rateBasis = '本次可归因输出令牌 ÷ CLI 调用起止时间（含工具与等待）';
+const rateBasis = '已完成回执的可归因输出 ÷ 调用区间的并集时长（含工具与等待）';
+const costBasis = 'API 等值 USD 估算 · ChatGPT 实付未知';
 const invalidLabelChar = /[^A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]/u;
 const privateLabel = /\b(?:token|secret|password|cookie|bearer|authorization|credential|api[ -]?key|private[ -]?key)\b|[A-Za-z0-9-]{24,}|密码|密钥|凭据|口令/iu;
 const legacyP0Names = {
@@ -72,14 +73,30 @@ function safeDisplay(value, limit){
 function validCount(value){return Number.isSafeInteger(value)&&value>=0;}
 const countLabel = value => validCount(value) ? value.toLocaleString('zh-CN') : '未知';
 export const runtimeRateValue = rate => Number.isFinite(rate) ? rate.toFixed(1) : '未知';
+const estimateFormat = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:6});
+const estimateAmount = usd => usd>0&&usd<.000001?'$'+usd.toExponential(2):estimateFormat.format(usd);
 
 function callUsage(call){
   return has(usageProvenance,call?.attribution?.basis) ? call.attribution : null;
 }
 
+function callInterval(call){
+  const usage=callUsage(call),output=usage?.tokens?.output_tokens,elapsed=usage?.elapsed_ms;
+  const start=Date.parse(call?.started_at),end=Date.parse(call?.finished_at);
+  if(!validCount(output)||!validCount(elapsed)||elapsed===0||!(end>start)||Math.abs(end-start-elapsed)>1)return null;
+  return {start,end,output};
+}
+
 export function runtimeCallRate(call){
-  const usage=callUsage(call), output=usage?.tokens?.output_tokens, elapsed=usage?.elapsed_ms;
-  return validCount(output)&&validCount(elapsed)&&elapsed>0 ? output*1000/elapsed : null;
+  const interval=callInterval(call);
+  return interval?interval.output*1000/(interval.end-interval.start):null;
+}
+
+function callEstimate(call){
+  const usd=call?.estimated_usd,tokens=callUsage(call)?.tokens;
+  if(typeof call?.verified_model!=='string'||!validCount(tokens?.input_tokens)||
+    !validCount(tokens?.output_tokens)||!validCount(tokens?.cached_input_tokens)||tokens.cached_input_tokens>tokens.input_tokens)return null;
+  return Number.isFinite(usd)&&usd>=0?usd:null;
 }
 
 function uniqueRuntimeCalls(calls){
@@ -91,50 +108,162 @@ function uniqueRuntimeCalls(calls){
   return [...byRef.values()];
 }
 
+function receiptTotals(){
+  return {count:0,measured:0,priced:0,output:0,elapsed:0,intervals:[],usd:0};
+}
+
+function addReceipt(totals,call){
+  totals.count++;
+  const usd=callEstimate(call);
+  if(usd!==null){totals.usd+=usd;totals.priced++;}
+  const interval=callInterval(call);
+  if(!interval)return;
+  // Receipts are ordered by end time. Coalesce prior intervals from the right.
+  const {end,output}=interval, intervals=totals.intervals;
+  let {start}=interval;
+  while(intervals.length&&intervals.at(-1).end>=start){
+    const prior=intervals.pop();
+    start=Math.min(start,prior.start);
+    totals.elapsed-=prior.end-prior.start;
+  }
+  intervals.push({start,end});
+  totals.elapsed+=end-start;
+  totals.output+=output;
+  totals.measured++;
+}
+
+function receiptStats(totals){
+  const {count,measured,priced,output,elapsed,usd}=totals;
+  return {count,measured,priced,
+    rate:measured&&validCount(output)&&validCount(elapsed)?output*1000/elapsed:null,
+    cost:priced&&Number.isFinite(usd)?usd:null};
+}
+
 export function runtimeUsageStats(calls){
-  const unique=uniqueRuntimeCalls(calls);
+  const totals=receiptTotals();
   const counts=Object.fromEntries(Object.keys(usageLabels).map(key=>[key,{count:0,total:null}]));
-  let measured=0, output=0, elapsed=0;
-  for(const call of unique){
+  const ordered=uniqueRuntimeCalls(calls).sort((a,b)=>(Date.parse(a.finished_at)||0)-(Date.parse(b.finished_at)||0));
+  for(const call of ordered){
+    addReceipt(totals,call);
     const usage=callUsage(call);
     for(const [key,metric] of Object.entries(counts)){
       const value=usage?.tokens?.[key];
       if(validCount(value)){metric.total=(metric.count?metric.total:0)+value;metric.count++;}
     }
-    if(runtimeCallRate(call)!==null){measured++;output+=usage.tokens.output_tokens;elapsed+=usage.elapsed_ms;}
   }
   for(const metric of Object.values(counts)){if(!validCount(metric.total))metric.total=null;}
-  return {count:unique.length,measured,counts,rate:measured&&validCount(output)&&validCount(elapsed)?output*1000/elapsed:null};
+  return {...receiptStats(totals),counts};
 }
 
 export function runtimeChartSeries(calls, minutes=null, now=Date.now()){
-  const since=minutes===null ? -Infinity : now-minutes*60_000;
-  return uniqueRuntimeCalls(calls).map(call=>({call,at:call.finished_at??call.started_at,rate:runtimeCallRate(call)}))
-    .filter(point=>stamp(point.at)&&Date.parse(point.at)>=since).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+  const since=minutes===null?-Infinity:now-minutes*60_000;
+  return uniqueRuntimeCalls(calls).map(call=>{
+    const at=call.finished_at??call.started_at;
+    return {call,at,time:Date.parse(at),rate:runtimeCallRate(call)};
+  }).filter(point=>point.time>=since).sort((a,b)=>a.time-b.time);
 }
 
-function countsMarkup(tokens, compact=false){
-  const short={input_tokens:'输入',cached_input_tokens:'缓存读取',output_tokens:'输出',reasoning_output_tokens:'推理'};
-  return Object.entries(usageLabels).filter(([key])=>!compact||has(short,key))
-    .map(([key,label])=>`<span title="${label}">${compact?short[key]:label} <b>${countLabel(tokens?.[key])}</b></span>`).join('');
+function countsMarkup(tokens){
+  const short={input_tokens:'输入',cached_input_tokens:'缓存读取',output_tokens:'输出',reasoning_output_tokens:'推理',cache_write_input_tokens:'缓存写入'};
+  return Object.entries(usageLabels).map(([key,label])=>
+    `<span title="${label}">${short[key]} <b>${countLabel(tokens?.[key])}</b></span>`).join('');
 }
-export function runtimeUsageReadout(calls){
-  const stats=runtimeUsageStats(calls);
-  const counts=Object.entries(stats.counts).map(([key,{total,count}])=>
-    `<span>${usageLabels[key]} <b>${countLabel(total)}</b>${count&&count<stats.count?` <small>${count}/${stats.count} 次</small>`:''}</span>`).join('');
-  return {rate:runtimeRateValue(stats.rate),counts,coverage:`${stats.measured}/${stats.count} 次有可归因输出和用时`};
+
+export function runtimeUsageReadout(stats,pricing){
+  const cache=pricing?.cache_mtime_ms;
+  const priceTime=Number.isSafeInteger(cache)&&cache>=0&&cache<=8_640_000_000_000_000
+    ?' · 缓存 '+new Date(cache).toISOString():'';
+  const estimated=Number.isFinite(stats.cost);
+  return {rate:runtimeRateValue(stats.rate),
+    cost:estimated?(stats.priced<stats.count?'部分 ':'≈ ')+estimateAmount(stats.cost):'未知',
+    coverage:`${stats.measured}/${stats.count} TPS · ${stats.priced}/${stats.count} Cost`,
+    rateTitle:`${rateBasis} · ${stats.measured}/${stats.count} 条回执 · 完成后更新`+
+      (Number.isFinite(stats.rate)?` · ${stats.rate} tok/s`:''),
+    costTitle:`${costBasis} · ${pricing?.source==='flowline_local_plist'?'Flowline 本地价表'+priceTime:'Flowline 价表不可用'} · ${stats.priced}/${stats.count} 条可估算`+
+      (estimated?` · USD ${stats.cost}`:'')};
 }
 
 function observationGap(call){
   if(!call)return '暂无已结束调用';
   if(call.usage_gap==='unattributed')return '会话累计值缺少可比较基线';
   if(!callUsage(call))return '回执未提供可归因用量';
-  if(runtimeCallRate(call)===null)return '缺少输出计数或调用用时';
+  if(runtimeCallRate(call)===null)return '缺少输出计数或有效调用区间';
   return null;
 }
 
-export function runtimePointLabel(point){
-  return `${localTime.format(new Date(point.at))} · ${point.call.peer} · ${point.rate===null?observationGap(point.call):runtimeRateLabel+' '+runtimeRateValue(point.rate)}`;
+const runtimePeerColors = {governor:'#A9C1FA','worker-01':'#61C6A1','worker-02':'#E5B662','worker-03':'#C9A4EF','worker-04':'#EC8FA4'};
+export function runtimeChartChoices(roles){
+  return [{id:'all',name:'全部',color:'#E8DAC4'},{id:'agents',name:'各 Agent',color:null},
+    ...roles.map(role=>({id:role.peer,name:role.name,color:runtimePeerColors[role.peer]??'#9FCCD3'}))];
+}
+
+function runtimeTimeline(series,receipts){
+  const totals=receiptTotals(),points=[];
+  for(let index=0;index<receipts.length;){
+    const first=receipts[index],previousMeasured=totals.measured,previousPriced=totals.priced;
+    let last=first;
+    do{
+      last=receipts[index++];
+      addReceipt(totals,last.call);
+    }while(receipts[index]?.time===first.time);
+    const stats=receiptStats(totals);
+    points.push({...stats,at:first.at,time:first.time,name:series.name,key:series.id+':'+last.call.reference,
+      rate:stats.measured===previousMeasured?null:stats.rate,
+      cost:stats.priced===previousPriced?null:stats.cost});
+  }
+  return {...series,points};
+}
+
+export function runtimeChartTracks(receipts,roles,scope){
+  const choices=runtimeChartChoices(roles);
+  if(scope==='agents')return choices.slice(2).map(series=>
+    runtimeTimeline(series,receipts.filter(point=>point.call.peer===series.id)));
+  const series=choices.find(item=>item.id===scope)??choices[0];
+  return [runtimeTimeline(series,series.id==='all'?receipts:receipts.filter(point=>point.call.peer===series.id))];
+}
+
+export function runtimePointLabel(point,pricing){
+  const readout=runtimeUsageReadout(point,pricing);
+  return `${point.name} · ${point.at} · TPS ${readout.rate} · Cost ${readout.cost}\n${readout.rateTitle}\n${readout.costTitle}`;
+}
+
+export function runtimeChartPlot(tracks,width,pricing){
+  const points=tracks.flatMap(track=>track.points);
+  if(!points.length)return {points,markup:'暂无区间调用回执'};
+  const descriptions=points.map(point=>esc(runtimePointLabel(point,pricing)));
+  const left=76,right=width-12,height=186;
+  const first=points.reduce((time,point)=>Math.min(time,point.time),Infinity);
+  const last=points.reduce((time,point)=>Math.max(time,point.time),-Infinity);
+  const x=point=>first===last?(left+right)/2:left+(right-left)*(point.time-first)/(last-first);
+  let svg='',hits='';
+  for(const [field,label,top,bottom] of [['rate','TPS',20,72],['cost','Cost',105,157]]){
+    const max=points.reduce((value,point)=>Math.max(value,point[field]??0),0);
+    const y=value=>value===null?bottom+7:bottom-value/(max||1)*(bottom-top);
+    const maxLabel=points.some(point=>point[field]!==null)?(field==='rate'?runtimeRateValue(max):estimateAmount(max)):'未知';
+    svg+=`<text x="8" y="${top-5}" class="chart-axis">${label}</text>`+
+      `<text x="${left-5}" y="${top+3}" text-anchor="end" class="chart-axis">${maxLabel}</text>`+
+      `<line x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}" class="chart-grid"/>`;
+    let index=0;
+    for(const track of tracks){
+      let path='',connect=false,marks='';
+      for(const point of track.points){
+        const value=point[field],px=x(point),py=y(value);
+        if(value!==null)path+=(connect?' L':' M')+px+','+py;
+        connect=value!==null;
+        const contributing=field==='rate'?point.measured:point.priced;
+        const style=value===null?'gap':contributing<point.count?'partial':'point';
+        const description=descriptions[index];
+        marks+=`<circle cx="${px}" cy="${py}" r="3.4" stroke="${track.color}" class="runtime-chart-${style}"><title>${description}</title></circle>`;
+        hits+=`<button type="button" class="runtime-chart-hit" data-chart-point="${index++}"${field==='cost'?' tabindex="-1"':''} style="left:${px-7}px;top:${py-7}px" aria-label="${description}" title="${description}"></button>`;
+      }
+      if(path)svg+=`<path d="${path.trim()}" stroke="${track.color}" class="runtime-chart-line"/>`;
+      svg+=marks;
+    }
+  }
+  const tick=time=>esc(localTime.format(new Date(time)));
+  svg+=`<text x="${left}" y="181" class="chart-axis">${tick(first)}</text>`+
+    (first!==last?`<text x="${right}" y="181" text-anchor="end" class="chart-axis">${tick(last)}</text>`:'');
+  return {points,markup:`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="按已完成回执累计的 TPS 与估算 Cost"><title>TPS · Cost</title>${svg}</svg>${hits}`};
 }
 
 function validRuntimeSnapshot(snapshot) {
@@ -233,7 +362,7 @@ function roleState(tasks){
 
 export function runtimeFleet(snapshot, definition=[]){
   const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??'VASP'},
-    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot};
+    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,workflow:definition};
   if(!snapshot)return data;
   const machine={...snapshot.machine,status:'online',os:snapshot.machine.os??'系统未知'};
   const source=snapshot.source_id;
@@ -380,55 +509,51 @@ function usageProvenanceLabel(call){
   return usage?`CLI 回执 · ${usageProvenance[usage.basis]}`:observationGap(call);
 }
 
-function runtimeCalls(calls){
+function runtimeCalls(calls,pricing){
   if(!calls.length)return '<p class="runtime-none">暂无调用回执</p>';
   return `<ul class="runtime-items">${calls.map(call=>{
-    const usage=callUsage(call);
-    const rate=runtimeCallRate(call);
-    const gap=observationGap(call);
-    return `<li><strong>${esc(callLabel(call))}</strong><div>开始 ${clock(call.started_at)}${call.finished_at?' · 结束 '+clock(call.finished_at):''}</div>`+
-      (call.read_only_verified?'<div>只读沙箱已验证</div>':'')+
-      `<div>${esc(usageProvenanceLabel(call))}</div>`+
+    const usage=callUsage(call),gap=observationGap(call);
+    const readout=runtimeUsageReadout(runtimeUsageStats([call]),pricing);
+    return `<li><div class="runtime-call-head"><strong>${esc(callLabel(call))}</strong>${clock(call.finished_at??call.started_at)}</div>`+
+      `<small title="${esc(gap??'CLI 调用回执')}">${esc(usageProvenanceLabel(call))}</small>`+
       (usage?`<div class="runtime-counts">${countsMarkup(usage.tokens)}</div>`:'')+
-      `<div title="${rateBasis}">${runtimeRateLabel} <b>${runtimeRateValue(rate)}</b>${usage&&gap?' · '+gap:''}</div>`+
-      `<button class="runtime-tech-button" data-tech-call="${call.uiIndex}">调用技术详情</button></li>`;
+      `<div class="runtime-call-metrics">${runtimeMetricsMarkup(readout)}<button class="runtime-tech-button" data-tech-call="${call.uiIndex}">调用详情</button></div></li>`;
   }).join('')}</ul>`;
+}
+
+function runtimeMetricsMarkup(readout){
+  return `<span title="${esc(readout.rateTitle)}">${runtimeRateLabel} <b>${readout.rate}</b></span>`+
+    `<span title="${esc(readout.costTitle)}">Cost <b>${readout.cost}</b></span>`;
 }
 
 export function runtimeSummaryMarkup(data){
   if(!data.snapshot)return '';
-  const gates=Object.values(data.snapshot.gates);
-  const passed=Object.entries(data.snapshot.gates).filter(([id,gate])=>['P0','P1','P2','P3'].includes(id)&&gate.decision==='passed').length;
-  const active=data.roles.filter(role=>role.state==='running').length;
+  const {gates,pricing}=data.snapshot;
+  const authorized=data.workflow.filter(stage=>stage.authorized);
+  const passed=authorized.filter(stage=>gates[stage.id]?.decision==='passed').length;
+  const current=authorized.find(stage=>gates[stage.id]?.decision!=='passed'&&stage.depends.every(id=>gates[id]?.decision==='passed'));
   const completed=data.tasks.filter(task=>task.state==='completed').length;
-  const usage=runtimeUsageStats(data.calls);
-  return `<span class="summary-accepted" title="流程验收">验收 <strong>${passed}/${gates.length}</strong></span>`+
-    `<span title="CLI 已完成任务">CLI <strong>${completed}/${data.tasks.length}</strong></span>`+
-    `<span title="运行中角色">运行 <strong>${active}</strong></span>`+
-    `<span title="${usage.measured}/${usage.count} 次有可归因输出和用时">${runtimeRateLabel} <strong>${runtimeRateValue(usage.rate)}</strong></span><span>费用 <strong>未知</strong></span>`;
+  const readout=runtimeUsageReadout(runtimeUsageStats(data.calls),pricing);
+  const stageDetails=current?current.name+' · '+gateLabels[gates[current.id]?.decision??'unknown']:'等待授权阶段';
+  return `<span title="${esc(stageDetails)}">当前阶段 <strong>${esc(current?.id??'—')}</strong></span>`+
+    `<span class="summary-accepted" title="按流程验收决定计数">验收阶段 <strong>${passed}/${data.workflow.length}</strong></span>`+
+    `<span title="已完成 CLI 任务">任务 <strong>${completed}/${data.tasks.length}</strong></span>${runtimeMetricsMarkup(readout)}`;
 }
 
 export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}){
-  const state=roleLabels[role.state];
-  const tasks=role.tasks;
+  const state=role.state==='completed'?'已完成':roleLabels[role.state];
+  const {tasks}=role,pricing=data.snapshot.pricing;
   const details=expanded?`<div class="node-inline runtime-node-detail">`+
     `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,data.tasks)}</section>`+
-    `<section class="node-section section-instances"><h3 class="node-section-title">运行实例</h3><div>${esc(role.peer)} · ${esc(role.brief)}</div></section>`+
-    `<section class="node-section section-usage"><h3 class="node-section-title">模型与令牌</h3>${runtimeCalls(role.calls)}</section></div>`:'';
+    `<section class="node-section section-usage"><h3 class="node-section-title">调用与用量</h3>${runtimeCalls(role.calls,pricing)}</section></div>`:'';
   const overview=showTasks&&!expanded?`<div class="overview-tasks">${tasks.map(task=>
     `<div class="runtime-overview-task"><button type="button" class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>${identityButton('task',task,data.tasks)}</div>`).join('')}</div>`:'';
-  const latest=role.calls.find(call=>call.finished_at||callUsage(call));
-  const counted=callUsage(latest);
+  const readout=runtimeUsageReadout(runtimeUsageStats(role.calls),pricing);
   return `<article class="flow-node runtime-role state-${role.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${related?'':'unrelated'} ${matched?'':'search-miss'}" `+
     `data-role-id="${esc(role.id)}" style="--role-accent:${color.accent};--role-line:${color.line}" aria-label="${esc(role.name)} 角色">`+
     `<button class="node-trigger" data-open-role="${esc(role.id)}" aria-expanded="${expanded}" aria-label="${esc(role.name)} 角色详情">`+
-    `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}">${state}</span></div>`+
-    `<div class="node-current" title="${esc(role.task+' · '+role.brief)}">${esc(role.task)}</div>`+
-    `<div class="node-current runtime-model">${esc(callLabel(role.calls[0]))}</div>`+
-    `<div class="runtime-card-usage"><span title="${rateBasis}">${runtimeRateLabel} <b>${runtimeRateValue(runtimeCallRate(latest))}</b></span>`+
-    `<span title="${esc(observationGap(latest)??'最近已结束调用')}">${esc(usageProvenanceLabel(latest))}</span>`+
-    (counted?`<div class="runtime-counts compact">${countsMarkup(counted.tokens,true)}</div>`:'')+
-    `</div></button>`+
+    `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}" title="${esc(roleLabels[role.state]+' · '+role.brief)}">${state}</span></div>`+
+    `<div class="runtime-card-usage">${runtimeMetricsMarkup(readout)}</div></button>`+
     (expanded?'<button class="node-close" data-close-node aria-label="收起角色详情">×</button>'+details:overview)+'</article>';
 }
 
@@ -456,7 +581,12 @@ export function runtimeTechnicalMarkup(kind, item, data){
   }
   if(kind==='call'){
     const usage=callUsage(item);
-    return techFields([['调用回执',item.reference],['基线回执',usage?.baseline_reference]])+
+    const rates=data.snapshot?.pricing?.rates?.[item.verified_model];
+    const usd=callEstimate(item);
+    return techFields([['调用回执',item.reference],['基线回执',usage?.baseline_reference],
+      ['沙箱',item.read_only_verified?'只读已验证':null],
+      ['Flowline 输入 / 输出 / 缓存输入（USD/token）',usd!==null&&rates?rates.join(' / '):null],
+      ['API 等值 USD 估算',usd===null?null:String(usd)]])+
       (item.usage.length?`<p>CLI 回执中的会话累计字段</p><div class="runtime-counts">${countsMarkup(item.usage.at(-1))}</div>`:'');
   }
   return techFields([['独立审查任务 ID',item.gate?.review_task_id],['证据引用',item.evidence.join('\n')]]);

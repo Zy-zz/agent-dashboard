@@ -112,6 +112,18 @@ try{
     await publish({...state,snapshot:{...snapshot,tasks:[{...task,id:legacyId,assignment:{text:atAssignmentLimit+'文',redacted:false,truncated:false}},snapshot.tasks[1]]}});
     assert.deepEqual(await check(200,'live',null),state);
     await publish(state);
+    const pricedCall={...snapshot.invocations[0],verified_model:'gpt-6.2-sol',estimated_usd:0.0000805,
+      attribution:{...snapshot.invocations[0].attribution,tokens:{input_tokens:20,output_tokens:5,cached_input_tokens:5}}};
+    const pricing={source:'flowline_local_plist',cache_mtime_ms:Date.parse(at),rates:{'gpt-6.2-sol':[0.000002,0.000010,0.0000001]}};
+    const priced={...snapshot,invocations:[pricedCall],pricing};
+    await publish({...state,snapshot:priced});
+    assert.deepEqual((await check(200,'live',null)).snapshot,priced);
+    await publish({...state,snapshot:{...priced,pricing:{...pricing,rates:{'gpt-6.2-sol':[-1,0,0],'gpt-4':[1,1,1]}}}});
+    const badPrice=(await check(200,'live',null)).snapshot;
+    assert.deepEqual(badPrice.pricing.rates,{});
+    assert.equal(badPrice.invocations[0].estimated_usd,undefined);
+    assert.equal((await fetch(base+'prices.plist')).status,404);
+    await publish(state);
     const head=await fetch(endpoint,{method:'HEAD'});
     assert.equal(head.status,200);assert.equal(await head.text(),'');
     assert.equal((await fetch(endpoint,{method:'POST'})).status,405);

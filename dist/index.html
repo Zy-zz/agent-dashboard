@@ -114,7 +114,7 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 .runtime-empty {position:absolute;inset:0;display:grid;place-items:center;color:#C2BCB3;pointer-events:none}
 [data-runtime-mode=live] .demo-indicator {display:none}
 .runtime-role:not(.expanded) .node-trigger {padding-bottom:10px}
-.runtime-role .runtime-model {padding-top:3px;font:500 .6875rem/1.5 var(--mono);color:#57504B}
+.runtime-role .node-name {min-width:0;max-width:none;white-space:normal;overflow:visible;overflow-wrap:anywhere;text-overflow:clip}
 .runtime-node-detail {font-size:.75rem}
 .runtime-node-detail code,.workflow-detail code {font:400 .6875rem/1.55 var(--mono);overflow-wrap:anywhere}
 .runtime-items {list-style:none;margin:0;padding:0;display:grid;gap:6px}
@@ -122,8 +122,8 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 .runtime-task-line {display:flex;align-items:baseline;justify-content:space-between;gap:5px}
 .runtime-task-line .completed {color:var(--success-ink);background:var(--success-tint)}
 .runtime-none {color:#615B54}
-.workflow-toggle {min-height:30px;padding:3px 9px;color:#E8D6B8;border:1px solid #736652;border-radius:5px;font-size:.8125rem;white-space:nowrap}
-.workflow-toggle:hover,.workflow-toggle[aria-expanded=true] {background:#38322A;border-color:#C6AA78;color:#FAF5EB}
+.workflow-toggle,.layout-reset {min-height:30px;padding:3px 9px;color:#E8D6B8;border:1px solid #736652;border-radius:5px;font-size:.8125rem;white-space:nowrap}
+.workflow-toggle:hover,.workflow-toggle[aria-expanded=true],.layout-reset:hover {background:#38322A;border-color:#C6AA78;color:#FAF5EB}
 .workflow-dialog {
   width:min(1110px,calc(100vw - 24px));
   height:700px;
@@ -198,12 +198,10 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 }
 
 .edge-arrow {fill:#B7AEA2;fill:context-stroke}
-.runtime-card-usage {display:grid;gap:3px;padding:7px 11px 8px;font-size:.625rem;color:#57504B}
+.runtime-card-usage {display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 8px;padding:6px 0 0;font-size:.6875rem;color:#57504B}
 .runtime-card-usage > span:first-child b {color:#35529B}
 .runtime-counts {display:flex;flex-wrap:wrap;gap:2px 10px}
 .runtime-counts b {font-variant-numeric:tabular-nums}
-.runtime-counts.compact {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 5px}
-.runtime-counts.compact span {min-width:0;overflow-wrap:anywhere}
 .runtime-tech-button {padding:3px 6px;margin-top:3px;border:1px solid #A59B8D;border-radius:4px;font-size:.6875rem;color:#49423B}
 .runtime-tech-button:hover {background:#E6DED0}
 .runtime-technical-dialog {width:min(650px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;background:#1B1B1D;color:#F3EFE7;border:1px solid #776D60;border-radius:10px}
@@ -214,11 +212,21 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 .runtime-tech-fields dd {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .runtime-live-chart .chart-readout {height:auto;min-height:37px;flex-wrap:wrap;gap:6px 12px}
 .runtime-live-chart .chart-time {white-space:normal}
-.runtime-chart-readout {padding:3px 14px 4px;color:#D7D1C8;font-size:.6875rem}
-.runtime-chart-note {color:#BDB6AA;margin-top:4px}
-.runtime-chart-point {fill:#A9C2F9}
-.runtime-chart-gap {fill:none;stroke:#C6AA78;stroke-width:1.5}
-.runtime-live-chart .time-chart {color:#BDB6AA;font-size:.75rem;text-align:center}
+.runtime-call-head,.runtime-call-metrics {display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px}
+.runtime-call-head time {margin-left:auto;font-size:.6875rem}
+.runtime-call-metrics .runtime-tech-button {margin:0 0 0 auto}
+.runtime-chart-legend {display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:4px 11px}
+.runtime-chart-legend button {display:inline-flex;align-items:center;gap:4px;padding:3px 6px;font-size:.6875rem;color:#EFE6D8;border:1px solid #766957;border-radius:4px}
+.runtime-chart-legend button[aria-pressed=true] {background:#41372B;border-color:#D5BD98}
+.runtime-chart-legend i {width:7px;height:7px;border-radius:50%;background:var(--series-color)}
+.runtime-chart-line {fill:none;stroke-width:1.65;stroke-linejoin:round}
+.runtime-chart-point {fill:#1A1A1C;stroke-width:2.6}
+.runtime-chart-partial,.runtime-chart-gap {fill:#1A1A1C;stroke-width:1.35}
+.runtime-chart-gap {stroke-dasharray:2 2}
+.runtime-chart-hit {position:absolute;width:14px;height:14px;padding:0;border-radius:50%}
+.runtime-chart-hit:hover,.runtime-chart-hit:focus-visible,.runtime-chart-hit[aria-pressed=true] {outline:1px solid #F4E9D6;outline-offset:1px}
+.runtime-live-chart .time-chart {height:186px;color:#BDB6AA;font-size:.75rem;text-align:center}
+.runtime-live-chart .time-chart>svg {height:100%}
 
 /* The page contains canvas overscroll; detail panes keep their own native scroll. */
 html,body,.viewport {overscroll-behavior:none}
@@ -251,7 +259,7 @@ html,body,.viewport {overscroll-behavior:none}
 .runtime-assignment-full {margin:8px 0 0;padding:8px;max-height:60dvh;overflow:auto;overscroll-behavior:contain;
   white-space:pre-wrap;overflow-wrap:anywhere;background:#121215;color:#F3EFE7;border-radius:4px}
 </style></head><body>
-<header class="app-header"><a class="wordmark icon-button" href="index.html" aria-label="Agent 工作台" title="Agent 工作台"><span aria-hidden="true">◈</span></a><span class="run-id" id="run-code"></span><div id="run-summary" class="run-summary" aria-label="运行摘要"></div><div class="header-actions"><button id="open-workflow" class="workflow-toggle" type="button" aria-haspopup="dialog" aria-controls="workflow-dialog" aria-expanded="false">总流程</button><button id="toggle-search" class="icon-button" data-icon="search" aria-label="搜索" title="搜索 /" aria-expanded="false"></button><button id="toggle-tasks" class="icon-button" data-icon="tasks" aria-label="显示任务" title="显示任务" aria-pressed="false"></button><button id="toggle-metrics" class="icon-button" data-icon="chart" aria-label="隐藏时间图" title="隐藏时间图" aria-pressed="true"></button><button id="fit-view" class="icon-button" data-icon="fit" aria-label="适应画布" title="适应画布 F"></button><button id="reset-layout" class="icon-button" data-icon="reset" aria-label="恢复自动布局" title="恢复自动布局"></button><span class="demo-indicator" aria-label="模拟数据" title="模拟数据"></span><a class="icon-button" href="design.html" data-icon="book" aria-label="设计依据" title="设计依据"></a></div></header>
+<header class="app-header"><a class="wordmark icon-button" href="index.html" aria-label="Agent 工作台" title="Agent 工作台"><span aria-hidden="true">◈</span></a><span class="run-id" id="run-code"></span><div id="run-summary" class="run-summary" aria-label="运行摘要"></div><div class="header-actions"><button id="open-workflow" class="workflow-toggle" type="button" aria-haspopup="dialog" aria-controls="workflow-dialog" aria-expanded="false">总流程</button><button id="toggle-search" class="icon-button" data-icon="search" aria-label="搜索" title="搜索 /" aria-expanded="false"></button><button id="toggle-tasks" class="icon-button" data-icon="tasks" aria-label="显示任务" title="显示任务" aria-pressed="false"></button><button id="toggle-metrics" class="icon-button" data-icon="chart" aria-label="隐藏时间图" title="隐藏时间图" aria-pressed="true"></button><button id="fit-view" class="icon-button" data-icon="fit" aria-label="适应画布" title="适应画布 F"></button><button id="reset-layout" class="layout-reset" type="button" title="重置布局并适应画布">重置布局</button><span class="demo-indicator" aria-label="模拟数据" title="模拟数据"></span><a class="icon-button" href="design.html" data-icon="book" aria-label="设计依据" title="设计依据"></a></div></header>
 <main class="workspace"><div id="runtime-source" class="runtime-source" role="status" hidden></div>
 <section id="viewport" class="viewport" aria-label="角色协作画布">
 <div class="canvas-top"><span id="graph-count" class="sr-only"></span><details class="layer-menu"><summary class="icon-button" data-icon="layers" aria-label="关系图层" title="关系图层"></summary><div class="layer-controls" aria-label="关系图层"><label><input type="checkbox" data-layer="delegates" checked><span class="legend-line"></span>从属</label><label><input type="checkbox" data-layer="message" checked><span class="legend-line dashed"></span>通信</label><label><input type="checkbox" data-layer="dependency"><span class="legend-line dotted"></span>依赖</label></div></details></div>
@@ -262,7 +270,7 @@ html,body,.viewport {overscroll-behavior:none}
 <section id="metrics-dock" class="metrics-dock" aria-label="全部机器 TPS 与费用时间图"><h2 class="sr-only">TPS 与费用时间图</h2>
 <div id="chart-handle" class="chart-handle"><button id="chart-move" class="icon-button" data-icon="grip" aria-label="移动时间图，方向键调整位置" title="拖动 · 方向键移动"></button><span class="chart-window-icon" title="全部机器的汇总指标" data-icon="chart" aria-hidden="true"></span><select id="chart-range" aria-label="时间范围"><option value="5">最近 5 分钟</option><option value="15">最近 15 分钟</option><option value="all">全程</option><option value="custom">自定义时间</option></select><button id="chart-close" class="icon-button" data-icon="reset" aria-label="关闭时间图" title="关闭时间图"></button></div>
 <div id="chart-custom" class="chart-custom" hidden><input id="chart-from" type="time" aria-label="开始时间" required><span aria-hidden="true">—</span><input id="chart-to" type="time" aria-label="结束时间" required></div>
-<div class="chart-readout"><span class="chart-key tps-key"><span id="chart-tps-label">TPS</span> <strong id="chart-tps">—</strong><small>tok/s</small></span><span class="chart-key cost-key">Cost <strong id="chart-cost">—</strong><small id="chart-cost-unit">/5m</small></span><span id="chart-time" class="chart-time">5m</span><button id="chart-reset" class="icon-button" data-icon="reset" aria-label="清除时间点选择" title="清除选择" hidden></button></div><div id="runtime-chart-readout" class="runtime-chart-readout" hidden></div><div id="time-chart" class="time-chart"></div></section>
+<div class="chart-readout"><span class="chart-key tps-key"><span id="chart-tps-label">TPS</span> <strong id="chart-tps">—</strong><small>tok/s</small></span><span class="chart-key cost-key">Cost <strong id="chart-cost">—</strong><small id="chart-cost-unit">/5m</small></span><span id="chart-time" class="chart-time">5m</span><button id="chart-reset" class="icon-button" data-icon="reset" aria-label="清除时间点选择" title="清除选择" hidden></button></div><div id="runtime-chart-legend" class="runtime-chart-legend" role="group" aria-label="用量图范围" hidden></div><div id="time-chart" class="time-chart"></div></section>
 </main>
 <dialog id="workflow-dialog" class="workflow-dialog" aria-labelledby="workflow-title">
   <header class="workflow-header"><h2 id="workflow-title">总流程</h2><form method="dialog"><button class="icon-button" aria-label="关闭总流程">×</button></form></header>
@@ -745,7 +753,12 @@ function movedRolePosition(origin, dx, dy, scale){
 }
 
 function resetRolePositions(data, saved){
-  for(const role of data.roles)saved.delete(rolePositionKey(data,role));
+  if(data.sourceId){
+    const scope=JSON.stringify([data.sourceId,data.meta.code]).slice(0,-1)+',';
+    for(const key of saved.keys())if(key.startsWith(scope))saved.delete(key);
+  }else{
+    for(const role of data.roles)saved.delete(rolePositionKey(data,role));
+  }
 }
 
 function enclosingFrame(frame, cards, padding, heading, bottom){
@@ -844,9 +857,10 @@ function clock(value){
   return `<time datetime="${esc(value)}" title="${esc(localDateTime.format(date))}">${esc((day?localTime:localDateTime).format(date))}</time>`;
 }
 
-const runtimeRateLabel = '调用平均 TPS（含工具/等待）';
+const runtimeRateLabel = 'TPS';
 const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值'};
-const rateBasis = '本次可归因输出令牌 ÷ CLI 调用起止时间（含工具与等待）';
+const rateBasis = '已完成回执的可归因输出 ÷ 调用区间的并集时长（含工具与等待）';
+const costBasis = 'API 等值 USD 估算 · ChatGPT 实付未知';
 const invalidLabelChar = /[^A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]/u;
 const privateLabel = /\b(?:token|secret|password|cookie|bearer|authorization|credential|api[ -]?key|private[ -]?key)\b|[A-Za-z0-9-]{24,}|密码|密钥|凭据|口令/iu;
 const legacyP0Names = {
@@ -870,14 +884,30 @@ function safeDisplay(value, limit){
 function validCount(value){return Number.isSafeInteger(value)&&value>=0;}
 const countLabel = value => validCount(value) ? value.toLocaleString('zh-CN') : '未知';
 const runtimeRateValue = rate => Number.isFinite(rate) ? rate.toFixed(1) : '未知';
+const estimateFormat = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:6});
+const estimateAmount = usd => usd>0&&usd<.000001?'$'+usd.toExponential(2):estimateFormat.format(usd);
 
 function callUsage(call){
   return has(usageProvenance,call?.attribution?.basis) ? call.attribution : null;
 }
 
+function callInterval(call){
+  const usage=callUsage(call),output=usage?.tokens?.output_tokens,elapsed=usage?.elapsed_ms;
+  const start=Date.parse(call?.started_at),end=Date.parse(call?.finished_at);
+  if(!validCount(output)||!validCount(elapsed)||elapsed===0||!(end>start)||Math.abs(end-start-elapsed)>1)return null;
+  return {start,end,output};
+}
+
 function runtimeCallRate(call){
-  const usage=callUsage(call), output=usage?.tokens?.output_tokens, elapsed=usage?.elapsed_ms;
-  return validCount(output)&&validCount(elapsed)&&elapsed>0 ? output*1000/elapsed : null;
+  const interval=callInterval(call);
+  return interval?interval.output*1000/(interval.end-interval.start):null;
+}
+
+function callEstimate(call){
+  const usd=call?.estimated_usd,tokens=callUsage(call)?.tokens;
+  if(typeof call?.verified_model!=='string'||!validCount(tokens?.input_tokens)||
+    !validCount(tokens?.output_tokens)||!validCount(tokens?.cached_input_tokens)||tokens.cached_input_tokens>tokens.input_tokens)return null;
+  return Number.isFinite(usd)&&usd>=0?usd:null;
 }
 
 function uniqueRuntimeCalls(calls){
@@ -889,50 +919,162 @@ function uniqueRuntimeCalls(calls){
   return [...byRef.values()];
 }
 
+function receiptTotals(){
+  return {count:0,measured:0,priced:0,output:0,elapsed:0,intervals:[],usd:0};
+}
+
+function addReceipt(totals,call){
+  totals.count++;
+  const usd=callEstimate(call);
+  if(usd!==null){totals.usd+=usd;totals.priced++;}
+  const interval=callInterval(call);
+  if(!interval)return;
+  // Receipts are ordered by end time. Coalesce prior intervals from the right.
+  const {end,output}=interval, intervals=totals.intervals;
+  let {start}=interval;
+  while(intervals.length&&intervals.at(-1).end>=start){
+    const prior=intervals.pop();
+    start=Math.min(start,prior.start);
+    totals.elapsed-=prior.end-prior.start;
+  }
+  intervals.push({start,end});
+  totals.elapsed+=end-start;
+  totals.output+=output;
+  totals.measured++;
+}
+
+function receiptStats(totals){
+  const {count,measured,priced,output,elapsed,usd}=totals;
+  return {count,measured,priced,
+    rate:measured&&validCount(output)&&validCount(elapsed)?output*1000/elapsed:null,
+    cost:priced&&Number.isFinite(usd)?usd:null};
+}
+
 function runtimeUsageStats(calls){
-  const unique=uniqueRuntimeCalls(calls);
+  const totals=receiptTotals();
   const counts=Object.fromEntries(Object.keys(usageLabels).map(key=>[key,{count:0,total:null}]));
-  let measured=0, output=0, elapsed=0;
-  for(const call of unique){
+  const ordered=uniqueRuntimeCalls(calls).sort((a,b)=>(Date.parse(a.finished_at)||0)-(Date.parse(b.finished_at)||0));
+  for(const call of ordered){
+    addReceipt(totals,call);
     const usage=callUsage(call);
     for(const [key,metric] of Object.entries(counts)){
       const value=usage?.tokens?.[key];
       if(validCount(value)){metric.total=(metric.count?metric.total:0)+value;metric.count++;}
     }
-    if(runtimeCallRate(call)!==null){measured++;output+=usage.tokens.output_tokens;elapsed+=usage.elapsed_ms;}
   }
   for(const metric of Object.values(counts)){if(!validCount(metric.total))metric.total=null;}
-  return {count:unique.length,measured,counts,rate:measured&&validCount(output)&&validCount(elapsed)?output*1000/elapsed:null};
+  return {...receiptStats(totals),counts};
 }
 
 function runtimeChartSeries(calls, minutes=null, now=Date.now()){
-  const since=minutes===null ? -Infinity : now-minutes*60_000;
-  return uniqueRuntimeCalls(calls).map(call=>({call,at:call.finished_at??call.started_at,rate:runtimeCallRate(call)}))
-    .filter(point=>stamp(point.at)&&Date.parse(point.at)>=since).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+  const since=minutes===null?-Infinity:now-minutes*60_000;
+  return uniqueRuntimeCalls(calls).map(call=>{
+    const at=call.finished_at??call.started_at;
+    return {call,at,time:Date.parse(at),rate:runtimeCallRate(call)};
+  }).filter(point=>point.time>=since).sort((a,b)=>a.time-b.time);
 }
 
-function countsMarkup(tokens, compact=false){
-  const short={input_tokens:'输入',cached_input_tokens:'缓存读取',output_tokens:'输出',reasoning_output_tokens:'推理'};
-  return Object.entries(usageLabels).filter(([key])=>!compact||has(short,key))
-    .map(([key,label])=>`<span title="${label}">${compact?short[key]:label} <b>${countLabel(tokens?.[key])}</b></span>`).join('');
+function countsMarkup(tokens){
+  const short={input_tokens:'输入',cached_input_tokens:'缓存读取',output_tokens:'输出',reasoning_output_tokens:'推理',cache_write_input_tokens:'缓存写入'};
+  return Object.entries(usageLabels).map(([key,label])=>
+    `<span title="${label}">${short[key]} <b>${countLabel(tokens?.[key])}</b></span>`).join('');
 }
-function runtimeUsageReadout(calls){
-  const stats=runtimeUsageStats(calls);
-  const counts=Object.entries(stats.counts).map(([key,{total,count}])=>
-    `<span>${usageLabels[key]} <b>${countLabel(total)}</b>${count&&count<stats.count?` <small>${count}/${stats.count} 次</small>`:''}</span>`).join('');
-  return {rate:runtimeRateValue(stats.rate),counts,coverage:`${stats.measured}/${stats.count} 次有可归因输出和用时`};
+
+function runtimeUsageReadout(stats,pricing){
+  const cache=pricing?.cache_mtime_ms;
+  const priceTime=Number.isSafeInteger(cache)&&cache>=0&&cache<=8_640_000_000_000_000
+    ?' · 缓存 '+new Date(cache).toISOString():'';
+  const estimated=Number.isFinite(stats.cost);
+  return {rate:runtimeRateValue(stats.rate),
+    cost:estimated?(stats.priced<stats.count?'部分 ':'≈ ')+estimateAmount(stats.cost):'未知',
+    coverage:`${stats.measured}/${stats.count} TPS · ${stats.priced}/${stats.count} Cost`,
+    rateTitle:`${rateBasis} · ${stats.measured}/${stats.count} 条回执 · 完成后更新`+
+      (Number.isFinite(stats.rate)?` · ${stats.rate} tok/s`:''),
+    costTitle:`${costBasis} · ${pricing?.source==='flowline_local_plist'?'Flowline 本地价表'+priceTime:'Flowline 价表不可用'} · ${stats.priced}/${stats.count} 条可估算`+
+      (estimated?` · USD ${stats.cost}`:'')};
 }
 
 function observationGap(call){
   if(!call)return '暂无已结束调用';
   if(call.usage_gap==='unattributed')return '会话累计值缺少可比较基线';
   if(!callUsage(call))return '回执未提供可归因用量';
-  if(runtimeCallRate(call)===null)return '缺少输出计数或调用用时';
+  if(runtimeCallRate(call)===null)return '缺少输出计数或有效调用区间';
   return null;
 }
 
-function runtimePointLabel(point){
-  return `${localTime.format(new Date(point.at))} · ${point.call.peer} · ${point.rate===null?observationGap(point.call):runtimeRateLabel+' '+runtimeRateValue(point.rate)}`;
+const runtimePeerColors = {governor:'#A9C1FA','worker-01':'#61C6A1','worker-02':'#E5B662','worker-03':'#C9A4EF','worker-04':'#EC8FA4'};
+function runtimeChartChoices(roles){
+  return [{id:'all',name:'全部',color:'#E8DAC4'},{id:'agents',name:'各 Agent',color:null},
+    ...roles.map(role=>({id:role.peer,name:role.name,color:runtimePeerColors[role.peer]??'#9FCCD3'}))];
+}
+
+function runtimeTimeline(series,receipts){
+  const totals=receiptTotals(),points=[];
+  for(let index=0;index<receipts.length;){
+    const first=receipts[index],previousMeasured=totals.measured,previousPriced=totals.priced;
+    let last=first;
+    do{
+      last=receipts[index++];
+      addReceipt(totals,last.call);
+    }while(receipts[index]?.time===first.time);
+    const stats=receiptStats(totals);
+    points.push({...stats,at:first.at,time:first.time,name:series.name,key:series.id+':'+last.call.reference,
+      rate:stats.measured===previousMeasured?null:stats.rate,
+      cost:stats.priced===previousPriced?null:stats.cost});
+  }
+  return {...series,points};
+}
+
+function runtimeChartTracks(receipts,roles,scope){
+  const choices=runtimeChartChoices(roles);
+  if(scope==='agents')return choices.slice(2).map(series=>
+    runtimeTimeline(series,receipts.filter(point=>point.call.peer===series.id)));
+  const series=choices.find(item=>item.id===scope)??choices[0];
+  return [runtimeTimeline(series,series.id==='all'?receipts:receipts.filter(point=>point.call.peer===series.id))];
+}
+
+function runtimePointLabel(point,pricing){
+  const readout=runtimeUsageReadout(point,pricing);
+  return `${point.name} · ${point.at} · TPS ${readout.rate} · Cost ${readout.cost}\n${readout.rateTitle}\n${readout.costTitle}`;
+}
+
+function runtimeChartPlot(tracks,width,pricing){
+  const points=tracks.flatMap(track=>track.points);
+  if(!points.length)return {points,markup:'暂无区间调用回执'};
+  const descriptions=points.map(point=>esc(runtimePointLabel(point,pricing)));
+  const left=76,right=width-12,height=186;
+  const first=points.reduce((time,point)=>Math.min(time,point.time),Infinity);
+  const last=points.reduce((time,point)=>Math.max(time,point.time),-Infinity);
+  const x=point=>first===last?(left+right)/2:left+(right-left)*(point.time-first)/(last-first);
+  let svg='',hits='';
+  for(const [field,label,top,bottom] of [['rate','TPS',20,72],['cost','Cost',105,157]]){
+    const max=points.reduce((value,point)=>Math.max(value,point[field]??0),0);
+    const y=value=>value===null?bottom+7:bottom-value/(max||1)*(bottom-top);
+    const maxLabel=points.some(point=>point[field]!==null)?(field==='rate'?runtimeRateValue(max):estimateAmount(max)):'未知';
+    svg+=`<text x="8" y="${top-5}" class="chart-axis">${label}</text>`+
+      `<text x="${left-5}" y="${top+3}" text-anchor="end" class="chart-axis">${maxLabel}</text>`+
+      `<line x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}" class="chart-grid"/>`;
+    let index=0;
+    for(const track of tracks){
+      let path='',connect=false,marks='';
+      for(const point of track.points){
+        const value=point[field],px=x(point),py=y(value);
+        if(value!==null)path+=(connect?' L':' M')+px+','+py;
+        connect=value!==null;
+        const contributing=field==='rate'?point.measured:point.priced;
+        const style=value===null?'gap':contributing<point.count?'partial':'point';
+        const description=descriptions[index];
+        marks+=`<circle cx="${px}" cy="${py}" r="3.4" stroke="${track.color}" class="runtime-chart-${style}"><title>${description}</title></circle>`;
+        hits+=`<button type="button" class="runtime-chart-hit" data-chart-point="${index++}"${field==='cost'?' tabindex="-1"':''} style="left:${px-7}px;top:${py-7}px" aria-label="${description}" title="${description}"></button>`;
+      }
+      if(path)svg+=`<path d="${path.trim()}" stroke="${track.color}" class="runtime-chart-line"/>`;
+      svg+=marks;
+    }
+  }
+  const tick=time=>esc(localTime.format(new Date(time)));
+  svg+=`<text x="${left}" y="181" class="chart-axis">${tick(first)}</text>`+
+    (first!==last?`<text x="${right}" y="181" text-anchor="end" class="chart-axis">${tick(last)}</text>`:'');
+  return {points,markup:`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="按已完成回执累计的 TPS 与估算 Cost"><title>TPS · Cost</title>${svg}</svg>${hits}`};
 }
 
 function validRuntimeSnapshot(snapshot) {
@@ -1031,7 +1173,7 @@ function roleState(tasks){
 
 function runtimeFleet(snapshot, definition=[]){
   const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??'VASP'},
-    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot};
+    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,workflow:definition};
   if(!snapshot)return data;
   const machine={...snapshot.machine,status:'online',os:snapshot.machine.os??'系统未知'};
   const source=snapshot.source_id;
@@ -1178,55 +1320,51 @@ function usageProvenanceLabel(call){
   return usage?`CLI 回执 · ${usageProvenance[usage.basis]}`:observationGap(call);
 }
 
-function runtimeCalls(calls){
+function runtimeCalls(calls,pricing){
   if(!calls.length)return '<p class="runtime-none">暂无调用回执</p>';
   return `<ul class="runtime-items">${calls.map(call=>{
-    const usage=callUsage(call);
-    const rate=runtimeCallRate(call);
-    const gap=observationGap(call);
-    return `<li><strong>${esc(callLabel(call))}</strong><div>开始 ${clock(call.started_at)}${call.finished_at?' · 结束 '+clock(call.finished_at):''}</div>`+
-      (call.read_only_verified?'<div>只读沙箱已验证</div>':'')+
-      `<div>${esc(usageProvenanceLabel(call))}</div>`+
+    const usage=callUsage(call),gap=observationGap(call);
+    const readout=runtimeUsageReadout(runtimeUsageStats([call]),pricing);
+    return `<li><div class="runtime-call-head"><strong>${esc(callLabel(call))}</strong>${clock(call.finished_at??call.started_at)}</div>`+
+      `<small title="${esc(gap??'CLI 调用回执')}">${esc(usageProvenanceLabel(call))}</small>`+
       (usage?`<div class="runtime-counts">${countsMarkup(usage.tokens)}</div>`:'')+
-      `<div title="${rateBasis}">${runtimeRateLabel} <b>${runtimeRateValue(rate)}</b>${usage&&gap?' · '+gap:''}</div>`+
-      `<button class="runtime-tech-button" data-tech-call="${call.uiIndex}">调用技术详情</button></li>`;
+      `<div class="runtime-call-metrics">${runtimeMetricsMarkup(readout)}<button class="runtime-tech-button" data-tech-call="${call.uiIndex}">调用详情</button></div></li>`;
   }).join('')}</ul>`;
+}
+
+function runtimeMetricsMarkup(readout){
+  return `<span title="${esc(readout.rateTitle)}">${runtimeRateLabel} <b>${readout.rate}</b></span>`+
+    `<span title="${esc(readout.costTitle)}">Cost <b>${readout.cost}</b></span>`;
 }
 
 function runtimeSummaryMarkup(data){
   if(!data.snapshot)return '';
-  const gates=Object.values(data.snapshot.gates);
-  const passed=Object.entries(data.snapshot.gates).filter(([id,gate])=>['P0','P1','P2','P3'].includes(id)&&gate.decision==='passed').length;
-  const active=data.roles.filter(role=>role.state==='running').length;
+  const {gates,pricing}=data.snapshot;
+  const authorized=data.workflow.filter(stage=>stage.authorized);
+  const passed=authorized.filter(stage=>gates[stage.id]?.decision==='passed').length;
+  const current=authorized.find(stage=>gates[stage.id]?.decision!=='passed'&&stage.depends.every(id=>gates[id]?.decision==='passed'));
   const completed=data.tasks.filter(task=>task.state==='completed').length;
-  const usage=runtimeUsageStats(data.calls);
-  return `<span class="summary-accepted" title="流程验收">验收 <strong>${passed}/${gates.length}</strong></span>`+
-    `<span title="CLI 已完成任务">CLI <strong>${completed}/${data.tasks.length}</strong></span>`+
-    `<span title="运行中角色">运行 <strong>${active}</strong></span>`+
-    `<span title="${usage.measured}/${usage.count} 次有可归因输出和用时">${runtimeRateLabel} <strong>${runtimeRateValue(usage.rate)}</strong></span><span>费用 <strong>未知</strong></span>`;
+  const readout=runtimeUsageReadout(runtimeUsageStats(data.calls),pricing);
+  const stageDetails=current?current.name+' · '+gateLabels[gates[current.id]?.decision??'unknown']:'等待授权阶段';
+  return `<span title="${esc(stageDetails)}">当前阶段 <strong>${esc(current?.id??'—')}</strong></span>`+
+    `<span class="summary-accepted" title="按流程验收决定计数">验收阶段 <strong>${passed}/${data.workflow.length}</strong></span>`+
+    `<span title="已完成 CLI 任务">任务 <strong>${completed}/${data.tasks.length}</strong></span>${runtimeMetricsMarkup(readout)}`;
 }
 
 function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}){
-  const state=roleLabels[role.state];
-  const tasks=role.tasks;
+  const state=role.state==='completed'?'已完成':roleLabels[role.state];
+  const {tasks}=role,pricing=data.snapshot.pricing;
   const details=expanded?`<div class="node-inline runtime-node-detail">`+
     `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,data.tasks)}</section>`+
-    `<section class="node-section section-instances"><h3 class="node-section-title">运行实例</h3><div>${esc(role.peer)} · ${esc(role.brief)}</div></section>`+
-    `<section class="node-section section-usage"><h3 class="node-section-title">模型与令牌</h3>${runtimeCalls(role.calls)}</section></div>`:'';
+    `<section class="node-section section-usage"><h3 class="node-section-title">调用与用量</h3>${runtimeCalls(role.calls,pricing)}</section></div>`:'';
   const overview=showTasks&&!expanded?`<div class="overview-tasks">${tasks.map(task=>
     `<div class="runtime-overview-task"><button type="button" class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>${identityButton('task',task,data.tasks)}</div>`).join('')}</div>`:'';
-  const latest=role.calls.find(call=>call.finished_at||callUsage(call));
-  const counted=callUsage(latest);
+  const readout=runtimeUsageReadout(runtimeUsageStats(role.calls),pricing);
   return `<article class="flow-node runtime-role state-${role.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${related?'':'unrelated'} ${matched?'':'search-miss'}" `+
     `data-role-id="${esc(role.id)}" style="--role-accent:${color.accent};--role-line:${color.line}" aria-label="${esc(role.name)} 角色">`+
     `<button class="node-trigger" data-open-role="${esc(role.id)}" aria-expanded="${expanded}" aria-label="${esc(role.name)} 角色详情">`+
-    `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}">${state}</span></div>`+
-    `<div class="node-current" title="${esc(role.task+' · '+role.brief)}">${esc(role.task)}</div>`+
-    `<div class="node-current runtime-model">${esc(callLabel(role.calls[0]))}</div>`+
-    `<div class="runtime-card-usage"><span title="${rateBasis}">${runtimeRateLabel} <b>${runtimeRateValue(runtimeCallRate(latest))}</b></span>`+
-    `<span title="${esc(observationGap(latest)??'最近已结束调用')}">${esc(usageProvenanceLabel(latest))}</span>`+
-    (counted?`<div class="runtime-counts compact">${countsMarkup(counted.tokens,true)}</div>`:'')+
-    `</div></button>`+
+    `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}" title="${esc(roleLabels[role.state]+' · '+role.brief)}">${state}</span></div>`+
+    `<div class="runtime-card-usage">${runtimeMetricsMarkup(readout)}</div></button>`+
     (expanded?'<button class="node-close" data-close-node aria-label="收起角色详情">×</button>'+details:overview)+'</article>';
 }
 
@@ -1254,7 +1392,12 @@ function runtimeTechnicalMarkup(kind, item, data){
   }
   if(kind==='call'){
     const usage=callUsage(item);
-    return techFields([['调用回执',item.reference],['基线回执',usage?.baseline_reference]])+
+    const rates=data.snapshot?.pricing?.rates?.[item.verified_model];
+    const usd=callEstimate(item);
+    return techFields([['调用回执',item.reference],['基线回执',usage?.baseline_reference],
+      ['沙箱',item.read_only_verified?'只读已验证':null],
+      ['Flowline 输入 / 输出 / 缓存输入（USD/token）',usd!==null&&rates?rates.join(' / '):null],
+      ['API 等值 USD 估算',usd===null?null:String(usd)]])+
       (item.usage.length?`<p>CLI 回执中的会话累计字段</p><div class="runtime-counts">${countsMarkup(item.usage.at(-1))}</div>`:'');
   }
   return techFields([['独立审查任务 ID',item.gate?.review_task_id],['证据引用',item.evidence.join('\n')]]);
@@ -1337,7 +1480,7 @@ const iconPaths={machine:'<rect x="3" y="3" width="18" height="13" rx="2"/><path
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]||''}</svg>`;
 const palette={lead:{accent:'#886024',line:'#C6AA78'},research:{accent:'#5D6772',line:'#B5BFC9'},build:{accent:'#35529B',line:'#8EADF1'},test:{accent:'#2E756D',line:'#7BC5B8'},verify:{accent:'#685B86',line:'#B9ADD8'},deliver:{accent:'#785574',line:'#C6A4C4'}};
 let searchOpen=false,metricsOpen=!liveMode,chartSelection=null;
-let liveSeries=[],liveChartPin=null;
+let liveSeries=[],liveChartPoints=[],liveChartPin=null,liveChartScope='all';
 let timeSeries=liveMode?[]:metricSeries(data),chartPosition=null,chartDrag=null,chartDragFrame=null;
 
 const openTasks=new Set(),openEvidence=new Set();
@@ -1445,7 +1588,7 @@ function performLayout(){
   const next=layoutManualRoles(data,autoLayout,manualPositions),wasReady=!!graph;
   let nextCamera=null;
   if(pending?.startsWith('machine:'))nextCamera=machineCamera(pending.slice(8),next);
-  else if(pending==='fit')nextCamera=fittedCamera(next);
+  else if(pending==='fit'||pending==='fit-all')nextCamera=fittedCamera(next,pending==='fit-all');
   else if(pending==='restore'&&savedCamera){nextCamera={...savedCamera};savedCamera=null;}
   else if(pending==='reveal'&&selected)nextCamera=revealedCamera(selected,next);
   pending=null;animateLayout(next);
@@ -1597,7 +1740,10 @@ document.addEventListener('click',event=>{
   if(b.id==='toggle-search')toggleSearch();
   if(b.id==='toggle-metrics'||b.id==='chart-close')toggleMetrics();
   if(b.id==='chart-reset'){chartSelection=null;liveChartPin=null;updateChartReadout();}
-  if(b.dataset.chartPoint!==undefined){chartSelection=Number(b.dataset.chartPoint);if(liveMode)liveChartPin=liveSeries[chartSelection]?.call.reference??null;updateChartReadout(chartSelection);}
+  if(liveMode&&b.dataset.chartScope!==undefined){
+    liveChartScope=b.dataset.chartScope;liveChartPin=null;chartSelection=null;renderRuntimeChart();
+  }
+  if(b.dataset.chartPoint!==undefined){chartSelection=Number(b.dataset.chartPoint);if(liveMode)liveChartPin=liveChartPoints[chartSelection]?.key??null;updateChartReadout(chartSelection);}
   if(b.id==='fit-view')fitView();if(b.id==='reset-layout')resetLayout();if(b.id==='zoom-in')zoom(1.15);if(b.id==='zoom-out')zoom(1/1.15);
   if(b.id==='toggle-tasks'){showTasks=!showTasks;pending=selected?'reveal':'fit';render();}
 });
@@ -1627,7 +1773,7 @@ function resetLayout(){
   finishDrag(true);takeCameraControl();freezeLayout();
   resetRolePositions(data,manualPositions);
   const saved=saveRolePositions();
-  scheduleLayout();announce(saved?'已恢复自动布局':'已恢复自动布局，浏览器未保存');
+  pending='fit-all';scheduleLayout();announce(saved?'已重置布局并适应画布':'布局已重置，浏览器未保存');
 }
 function finishDrag(interrupted=false){
   if(!drag)return;
@@ -1741,37 +1887,43 @@ function bindChartPoints(){
   });
 }
 function updateRuntimeChartReadout(index){
-  const point=index===null?null:liveSeries[index];
-  const readout=runtimeUsageReadout(point?[point.call]:liveSeries.map(sample=>sample.call));
+  const point=index===null?null:liveChartPoints[index];
+  const scope=liveSeries.filter(sample=>liveChartScope==='all'||liveChartScope==='agents'||sample.call.peer===liveChartScope);
+  const stats=point??runtimeUsageStats(scope.map(sample=>sample.call));
+  const readout=runtimeUsageReadout(stats,data.snapshot?.pricing);
   $('chart-tps').textContent=readout.rate;
-  $('chart-tps').closest('.chart-key').title=readout.coverage+'；合计输出 ÷ 对应调用总耗时';
-  $('chart-time').textContent=point?runtimePointLabel(point):readout.coverage;
-  $('runtime-chart-readout').innerHTML=`<div class="runtime-counts">${readout.counts}</div><div class="runtime-chart-note">${point?h(runtimePointLabel(point)):'按回执时间绘制，各点为单次调用。空心标记表示缺少可归因输出或用时。'}</div>`;
+  $('chart-tps').closest('.chart-key').title=readout.rateTitle;
+  $('chart-cost').textContent=readout.cost;
+  $('chart-cost').closest('.chart-key').title=readout.costTitle;
+  $('chart-time').textContent=point?point.name+' · '+new Date(point.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):readout.coverage;
+  $('chart-time').title=point?runtimePointLabel(point,data.snapshot?.pricing):readout.coverage;
   $('chart-reset').hidden=chartSelection===null;
   document.querySelectorAll('[data-chart-point]').forEach(button=>button.setAttribute('aria-pressed',Number(button.dataset.chartPoint)===chartSelection));
+}
+function renderRuntimeLegend(){
+  const host=$('runtime-chart-legend');
+  const choices=runtimeChartChoices(data.roles);
+  if(!choices.some(item=>item.id===liveChartScope)){liveChartScope='all';liveChartPin=null;}
+  const signature=JSON.stringify(choices);
+  if(host.dataset.choices!==signature){
+    host.innerHTML=choices.map(({id,name,color})=>`<button type="button" data-chart-scope="${h(id)}">${color?`<i style="--series-color:${color}" aria-hidden="true"></i>`:''}${h(name)}</button>`).join('');
+    host.dataset.choices=signature;
+  }
+  host.querySelectorAll('[data-chart-scope]').forEach(button=>button.setAttribute('aria-pressed',button.dataset.chartScope===liveChartScope));
 }
 function renderRuntimeChart(skipIfUnchanged=false){
   const range=$('chart-range').value;
   const next=runtimeChartSeries(data.calls,range==='all'?null:Number(range),Date.parse(data.snapshot?.at));
   if(skipIfUnchanged&&next.length===liveSeries.length&&next.every((point,i)=>point.call===liveSeries[i].call))return;
   liveSeries=next;
-  const pin=liveSeries.findIndex(point=>point.call.reference===liveChartPin);
+  renderRuntimeLegend();
+  const host=$('time-chart');
+  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,data.roles,liveChartScope),Math.max(140,host.clientWidth),data.snapshot?.pricing);
+  liveChartPoints=plot.points;
+  const pin=liveChartPoints.findIndex(point=>point.key===liveChartPin);
   if(pin<0)liveChartPin=null;
   chartSelection=pin<0?null:pin;
-  const host=$('time-chart');
-  if(!liveSeries.length){host.textContent='暂无区间调用回执';updateRuntimeChartReadout(null);return;}
-  const width=Math.max(140,host.clientWidth), left=40, right=width-20;
-  const first=Date.parse(liveSeries[0].at), last=Date.parse(liveSeries.at(-1).at);
-  const max=Math.max(1,...liveSeries.map(point=>point.rate??0));
-  const x=point=>first===last?(left+right)/2:left+(right-left)*(Date.parse(point.at)-first)/(last-first);
-  const y=rate=>rate===null?109:93-rate/max*75;
-  const tick=time=>new Date(time).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  const marks=liveSeries.map(point=>`<circle cx="${x(point)}" cy="${y(point.rate)}" r="3.5" class="${point.rate===null?'runtime-chart-gap':'runtime-chart-point'}"><title>${h(runtimePointLabel(point))}</title></circle>`).join('');
-  const hits=liveSeries.map((point,i)=>`<button class="chart-hit" data-chart-point="${i}" style="left:${Math.max(0,x(point)-9)}px;width:18px" aria-pressed="${i===chartSelection}" aria-label="${h(runtimePointLabel(point))}" title="${h(runtimePointLabel(point))}"></button>`).join('');
-  host.innerHTML=`<svg viewBox="0 0 ${width} 140" role="img" aria-label="按回执时间绘制的${runtimeRateLabel}"><title>${runtimeRateLabel}</title>`+
-    `<line x1="${left}" x2="${right}" y1="18" y2="18" class="chart-grid"/><text x="34" y="22" text-anchor="end" class="chart-axis">${runtimeRateValue(max)}</text>`+
-    `<line x1="${left}" x2="${right}" y1="93" y2="93" class="chart-grid"/><text x="34" y="97" text-anchor="end" class="chart-axis">0</text>${marks}`+
-    `<text x="${left}" y="130" class="chart-axis">${h(tick(first))}</text>${last!==first?`<text x="${right}" y="130" text-anchor="end" class="chart-axis">${h(tick(last))}</text>`:''}</svg>${hits}`;
+  host.innerHTML=plot.markup;
   bindChartPoints();updateRuntimeChartReadout(chartSelection);
 }
 function updateChartReadout(index=chartSelection){
@@ -1822,8 +1974,9 @@ try{const saved=JSON.parse(localStorage.getItem('agent-dashboard-chart-position'
 const from=$('chart-from'),to=$('chart-to');
 if(liveMode){
   $('metrics-dock').hidden=true;$('metrics-dock').classList.add('runtime-live-chart');
-  $('metrics-dock').setAttribute('aria-label','调用用量与平均速率');$('metrics-dock').querySelector('h2').textContent='调用用量与平均速率';
-  $('runtime-chart-readout').hidden=false;$('chart-tps-label').textContent=runtimeRateLabel;
+  $('metrics-dock').setAttribute('aria-label','Agent TPS 与估算 Cost');$('metrics-dock').querySelector('h2').textContent='Agent TPS 与估算 Cost';
+  $('runtime-chart-legend').hidden=false;
+  $('metrics-dock').querySelector('.chart-window-icon').title='Agent 用量趋势';
   $('chart-cost').textContent='未知';$('chart-cost-unit').textContent='USD';
   $('chart-range').innerHTML='<option value="15">最近 15 分钟</option><option value="60">最近 1 小时</option><option value="all" selected>全程</option>';
   $('toggle-metrics').setAttribute('aria-pressed','false');

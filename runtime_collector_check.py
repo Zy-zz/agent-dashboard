@@ -1,6 +1,7 @@
 """Focused tests for the scoped P0 collector contract."""
 
 import json
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -283,6 +284,79 @@ class CollectorCheck(unittest.TestCase):
         source["workflow"] = [*WORKFLOW[:-1]]
         with self.assertRaises(collector.InvalidSnapshot):
             collector.project(source, WORKFLOW)
+
+    def test_flowline_local_price_refresh_and_coverage(self):
+        source = synthetic_snapshot()
+        thread = "66666666-6666-4666-8666-666666666666"
+        first = {
+            **source["invocations"][0], "thread_id": thread, "resumed_session_id": None,
+            "requested_model": "gpt-6.2",
+            "started_at": "2026-11-26T09:00:00Z", "finished_at": "2026-11-26T09:00:03Z",
+            "terminal_event": "turn.completed", "exit_code": 0,
+            "usage": [{"input_tokens": 14, "cached_input_tokens": 4, "output_tokens": 3}],
+        }
+        second = {
+            **first, "resumed_session_id": thread, "path": first["path"].replace("\\1\\", "\\2\\"),
+            "started_at": "2026-11-26T09:01:00Z", "finished_at": "2026-11-26T09:01:03Z",
+            "usage": [{"input_tokens": 34, "cached_input_tokens": 12,
+                       "output_tokens": 7, "reasoning_output_tokens": 2}],
+        }
+        source["invocations"] = [second, first, dict(second)]
+        rates = [0.000002, 0.000010, 0.0000001]
+        model = "gpt-6.2-sol"
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+            path = Path(directory) / "fixture-prices.plist"
+            with patch.object(collector, "fetch_snapshot", return_value=source):
+                self.assertNotIn("pricing", collector.collect(WORKFLOW, flowline_prices=path)["snapshot"])
+                path.write_bytes(plistlib.dumps({model: rates, "gpt-6.2": [1, 1, 1]}, fmt=plistlib.FMT_BINARY))
+                priced = collector.collect(WORKFLOW, flowline_prices=path)
+                self.assertEqual(priced["status"], "live")
+                snapshot = priced["snapshot"]
+                self.assertEqual(snapshot["pricing"], {
+                    "source": "flowline_local_plist", "cache_mtime_ms": path.stat().st_mtime_ns // 1_000_000,
+                    "rates": {model: rates},
+                })
+                calls = snapshot["invocations"]
+                self.assertEqual(len(calls), 2)
+                self.assertAlmostEqual(calls[0]["estimated_usd"], 0.0000504, places=12)
+                self.assertAlmostEqual(calls[1]["estimated_usd"], 0.0000648, places=12)
+                self.assertEqual(calls[1]["attribution"]["basis"], "session_delta")
+                self.assertNotIn(str(path), json.dumps(snapshot))
+
+                path.write_bytes(plistlib.dumps({"rates": {model: [0.000004, rates[1], rates[2]]}}))
+                changed = collector.collect(WORKFLOW, flowline_prices=path)["snapshot"]
+                self.assertAlmostEqual(changed["invocations"][0]["estimated_usd"], 0.0000704, places=12)
+                self.assertAlmostEqual(changed["invocations"][1]["estimated_usd"], 0.0000888, places=12)
+                source["invocations"] = [first, {**second, "usage": [{"input_tokens": 34, "output_tokens": 7}]}]
+                partial = collector.collect(WORKFLOW, flowline_prices=path)["snapshot"]["invocations"]
+                self.assertIn("estimated_usd", partial[0])
+                self.assertNotIn("estimated_usd", partial[1])
+                source["invocations"] = [{**first, "proof": {}}]
+                unknown = collector.collect(WORKFLOW, flowline_prices=path)["snapshot"]
+                self.assertNotIn("estimated_usd", unknown["invocations"][0])
+                self.assertEqual(unknown["pricing"]["rates"], {})
+
+                source["invocations"] = [first]
+                for row in ([float("nan"), 1, 1], [1, float("inf"), 1], [1, 1, -1], [1, 1, True], [1, 1]):
+                    with self.subTest(invalid=row):
+                        path.write_bytes(plistlib.dumps({model: row}, fmt=plistlib.FMT_BINARY))
+                        unusable = collector.collect(WORKFLOW, flowline_prices=path)
+                        self.assertEqual(unusable["status"], "live")
+                        self.assertNotIn("estimated_usd", unusable["snapshot"]["invocations"][0])
+                path.write_bytes(b"invalid fixture plist")
+                malformed = collector.collect(WORKFLOW, flowline_prices=path)
+                self.assertEqual(malformed["status"], "live")
+                self.assertNotIn("pricing", malformed["snapshot"])
+                path.unlink()
+                missing = collector.collect(WORKFLOW, flowline_prices=path)
+                self.assertEqual(missing["status"], "live")
+                self.assertNotIn("estimated_usd", missing["snapshot"]["invocations"][0])
+                with patch.object(collector, "fetch_snapshot", side_effect=OSError("fixture outage")):
+                    stale = collector.collect(WORKFLOW, priced["snapshot"], path)
+                    self.assertEqual(stale["status"], "unavailable")
+                    self.assertEqual(stale["snapshot"]["at"], priced["snapshot"]["at"])
+                    self.assertNotIn("pricing", stale["snapshot"])
+                    self.assertNotIn("estimated_usd", stale["snapshot"]["invocations"][0])
 
     def test_failure_and_staleness(self):
         source = synthetic_snapshot()

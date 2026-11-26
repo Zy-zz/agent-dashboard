@@ -3,24 +3,31 @@
 import argparse
 import http.client
 import json
+import math
 import os
+import plistlib
 import re
+import stat
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 SCHEMA = "vasp-dashboard-runtime-v1"
 POLL_SECONDS = 5
 STALE_SECONDS = 30
 MAX_RESPONSE = 16 * 1024 * 1024
 MAX_STATE = 2 * 1024 * 1024
+MAX_PRICE_BYTES = 4 * 1024 * 1024
 WORKFLOW = Path(__file__).with_name("src") / "workflow.json"
 STAGES = tuple(f"P{i}" for i in range(13))
 ROLES = {
     "coordination", "discovery", "scientific-implementation",
     "dashboard-implementation", "independent-review",
 }
+MODEL = r"(?:gpt-[0-9]+(?:\.[0-9]+)?(?:-[a-z0-9]{1,12}){0,3}|o[1-9](?:-mini|-pro)?)"
 TYPES = {"implementation", "validation", "coordination", "review", "model-proof"}
 STATES = {"submitted", "working", "completed", "failed", "canceled", "input-required", "rejected"}
 USAGE = (
@@ -281,7 +288,6 @@ def invocation_summary(raw):
             and receipt and receipt.groups() == (peer, task)):
         return None
 
-    model_pattern = r"(?:gpt-[0-9]+(?:\.[0-9]+)?(?:-[a-z0-9]{1,12}){0,3}|o[1-9](?:-mini|-pro)?)"
     efforts = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
     proof = object_fields(raw.get("proof"))
     context = object_fields(proof.get("turn_context"))
@@ -295,9 +301,9 @@ def invocation_summary(raw):
         "task_id": task,
         "started_at": started,
         "finished_at": utc_stamp(raw.get("finished_at")),
-        "requested_model": match(raw.get("requested_model"), model_pattern),
+        "requested_model": match(raw.get("requested_model"), MODEL),
         "requested_effort": choice(raw.get("requested_effort"), efforts),
-        "verified_model": match(context.get("model"), model_pattern) if verified else None,
+        "verified_model": match(context.get("model"), MODEL) if verified else None,
         "verified_effort": choice(context.get("effort") or context.get("model_reasoning_effort"), efforts) if verified else None,
         "read_only_verified": proof.get("verified_read_only") is True,
         "reference": path,
@@ -408,6 +414,56 @@ def attributed_call(basis, counts, call, baseline=None):
     }
 
 
+def read_flowline_prices(path):
+    if path is None:
+        return None
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            metadata = os.fstat(handle.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_PRICE_BYTES:
+                return None
+            content = handle.read(MAX_PRICE_BYTES + 1)
+        if len(content) > MAX_PRICE_BYTES:
+            return None
+        document = plistlib.loads(content)
+    except (OSError, ValueError, OverflowError, RecursionError, plistlib.InvalidFileException, ExpatError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    table = document.get("prices", document.get("rates", document))
+    if not isinstance(table, dict):
+        return None
+    rates = {
+        model: [float(rate) for rate in row] for model, row in table.items()
+        if match(model, MODEL) and len(model) <= 64 and isinstance(row, list) and len(row) == 3
+        and all(type(rate) in (int, float) and 0 <= rate <= sys.float_info.max for rate in row)
+    }
+    cache_time = metadata.st_mtime_ns // 1_000_000
+    return rates, cache_time if 0 <= cache_time <= 8_640_000_000_000_000 else None
+
+
+def project_estimates(calls, price_table):
+    rates, cache_time = price_table
+    used = {}
+    for call in calls:
+        model = call["verified_model"]
+        row = rates.get(model)
+        tokens = call.get("attribution", {}).get("tokens", {})
+        input_tokens = tokens.get("input_tokens")
+        output_tokens = tokens.get("output_tokens")
+        cached_tokens = tokens.get("cached_input_tokens")
+        if row is None or None in (input_tokens, output_tokens, cached_tokens) or cached_tokens > input_tokens:
+            continue
+        input_rate, output_rate, cached_rate = row
+        estimate = (input_tokens - cached_tokens) * input_rate + output_tokens * output_rate + cached_tokens * cached_rate
+        if math.isfinite(estimate):
+            call["estimated_usd"] = estimate
+            used[model] = row
+    return {"source": "flowline_local_plist", "cache_mtime_ms": cache_time, "rates": used}
+
+
 def project(snapshot, workflow):
     """Select known fields without copying messages, artifacts, or raw receipts."""
     raw = object_fields(snapshot)
@@ -464,7 +520,6 @@ def project(snapshot, workflow):
             if parsed and parsed.groups() == (task_owners.get(task_id), task_id):
                 declared[reference] = task_owners[task_id]
     invocations = invocation_attribution(raw["invocations"], task_owners, declared)
-
     return {
         "at": at,
         "source_id": f"a2a:{host}:{run}",
@@ -494,7 +549,7 @@ def fetch_snapshot():
         connection.close()
 
 
-def collect(workflow, previous=None):
+def collect(workflow, previous=None, flowline_prices=None):
     try:
         snapshot = project(fetch_snapshot(), workflow)
     except OSError:
@@ -511,6 +566,14 @@ def collect(workflow, previous=None):
             status, error = "stale", "source_stale"
         elif age < -STALE_SECONDS:
             status, error = "stale", "source_clock"
+    if snapshot is not None:
+        price_table = read_flowline_prices(flowline_prices)
+        if price_table is not None or "pricing" in snapshot:
+            snapshot = {key: value for key, value in snapshot.items() if key != "pricing"}
+            calls = [{key: value for key, value in call.items() if key != "estimated_usd"} for call in snapshot["invocations"]]
+            snapshot["invocations"] = calls
+            if price_table is not None:
+                snapshot["pricing"] = project_estimates(calls, price_table)
     return {"schema": SCHEMA, "status": status, "error": error, "checked_at": utc_now(), "snapshot": snapshot}
 
 
@@ -539,13 +602,14 @@ def publish(path, state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path, help="local JSON file shared with the dashboard")
+    parser.add_argument("--flowline-prices", type=Path, metavar="FILE", help="read-only local Flowline price plist")
     parser.add_argument("--once", action="store_true", help="publish one observation and exit")
     args = parser.parse_args()
     workflow = json.loads(WORKFLOW.read_text(encoding="utf-8"))
     last_snapshot = None
     try:
         while True:
-            state = publish(args.state, collect(workflow, last_snapshot))
+            state = publish(args.state, collect(workflow, last_snapshot, args.flowline_prices))
             last_snapshot = state["snapshot"]
             if args.once:
                 return 0 if state["status"] == "live" else 1

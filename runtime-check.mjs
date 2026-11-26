@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
   callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
-  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeChartSeries,runtimeIdentity,runtimeAssignment,assignmentPreview,
+  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
 } from './src/runtime.mjs';
 
 const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -27,7 +27,7 @@ const snapshot = {
     {id:callback,stage:null,type:'callback',state:'working',owner:'governor',source_peer:'worker-03',
       source_task_id:worker,updated_at:at,artifact_ids:[]},
   ],
-  gates,invocations:[{peer:'worker-03',task_id:worker,reference:receipt,started_at:at,
+  gates,invocations:[{peer:'worker-03',task_id:worker,reference:receipt,started_at:new Date(now-3000).toISOString(),
     requested_model:'gpt-6.2-sol',requested_effort:'max',verified_model:'gpt-6.2-sol',verified_effort:'max',
     finished_at:at,usage:[{input_tokens:14,output_tokens:3,cached_input_tokens:0}],
     attribution:{basis:'new_session',tokens:{input_tokens:14,output_tokens:3,cached_input_tokens:0,reasoning_output_tokens:2},elapsed_ms:3000,baseline_reference:null}}],
@@ -60,7 +60,7 @@ assert.deepEqual(fleet.roles.map(role=>role.peer),['governor','worker-03']);
 assert.deepEqual(fleet.edges.map(edge=>edge.kind).sort(),['delegates','message']);
 assert.equal(runtimeFleet(null).roles.length,0);
 assert.equal(runtimeFleet(null).calls.length,0);
-assert.match(runtimeSummaryMarkup(fleet), /验收 <strong>0\/13<\/strong>.*CLI <strong>1\/2<\/strong>.*调用平均 TPS（含工具\/等待） <strong>1\.0<\/strong>.*费用 <strong>未知/);
+assert.match(runtimeSummaryMarkup(fleet), /当前阶段 <strong>P0<\/strong>.*验收阶段 <strong>0\/13<\/strong>.*任务 <strong>1\/2<\/strong>.*TPS <b>1\.0<\/b>.*Cost <b>未知/);
 const second = structuredClone(snapshot);
 second.source_id=second.source_id.replace('02','03');
 second.machine.id=second.machine.id.replace('02','03');
@@ -72,7 +72,10 @@ assert.match(callbackSummary(fleet.tasks.find(task=>task.owner==='worker-03'),fl
 assert.match(callbackSummary(snapshot.tasks[0],[]),/送达状态未知/);
 assert.match(callbackSummary({...snapshot.tasks[0],state:'submitted'},[]),/等待任务结束/);
 const markup = runtimeRoleMarkup(fleet.roles[1],fleet,{expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
-assert.match(markup,/worker-03.*gpt-6\.2-sol · max · 已验证.*调用平均 TPS（含工具\/等待） <b>1\.0<\/b>/);
+assert.match(markup,/worker-03.*gpt-6\.2-sol · max · 已验证.*TPS <b>1\.0<\/b>/s);
+const collapsed=runtimeRoleMarkup(fleet.roles[1],fleet,{expanded:false,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
+assert.match(collapsed,/class="node-name">worker-03<\/span>.*TPS <b>1\.0<\/b>.*Cost <b>未知<\/b>/);
+assert.doesNotMatch(collapsed,/gpt-6\.2-sol|验证实时看板|runtime-counts|调用详情/);
 assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
 assert.match(markup,/CLI 回执 · 新会话用量/);
 for(const value of [worker,callback,artifact,receipt])assert.ok(!markup.includes(value));
@@ -175,6 +178,47 @@ assert.deepEqual(stats.counts.input_tokens,{count:3,total:37});
 assert.deepEqual(stats.counts.cached_input_tokens,{count:2,total:0});
 assert.deepEqual(stats.counts.output_tokens,{count:2,total:6});
 assert.deepEqual(runtimeChartSeries(samples,null,now).map(point=>point.rate),[1,null,null,null]);
+const rates=[0.000002,0.000010,0.0000001];
+const pricing={source:'flowline_local_plist',cache_mtime_ms:now,rates:{'gpt-6.2-sol':rates}};
+const pricedCall={...firstCall,estimated_usd:0.000058};
+const simultaneous={...firstCall,peer:'governor',reference:receipt+'-simultaneous',estimated_usd:0.000058};
+const serial={...simultaneous,reference:receipt+'-serial',started_at:at,finished_at:new Date(now+3000).toISOString()};
+assert.equal(runtimeUsageStats([pricedCall,simultaneous,pricedCall]).rate,2);
+assert.equal(runtimeUsageStats([pricedCall,serial]).rate,1);
+assert.equal(runtimeUsageStats([pricedCall,simultaneous,pricedCall]).cost,0.000116);
+assert.equal(runtimeUsageStats([pricedCall,missingTiming]).priced,1);
+assert.equal(runtimeUsageStats([missingTiming]).cost,null);
+const mismatched={...serial,attribution:{...serial.attribution,elapsed_ms:1000}};
+assert.equal(runtimeCallRate(mismatched),null);
+assert.equal(runtimeUsageStats([pricedCall,mismatched]).rate,1);
+const aggregate=runtimeChartTracks(runtimeChartSeries([pricedCall,simultaneous]),fleet.roles,'all');
+assert.equal(aggregate[0].points.length,1);
+assert.equal(aggregate[0].points[0].rate,2);
+const serialChart=runtimeChartTracks(runtimeChartSeries([pricedCall,serial]),fleet.roles,'all');
+assert.equal(serialChart[0].points.at(-1).rate,1);
+assert.equal(serialChart[0].points.at(-1).cost,0.000116);
+const comparison=runtimeChartTracks(runtimeChartSeries([pricedCall,simultaneous,serial,missingTiming]),fleet.roles,'agents');
+assert.equal(new Set(comparison.map(track=>track.color)).size,2);
+assert.equal(comparison.find(track=>track.id==='worker-03').points[0].priced,1);
+const plot=runtimeChartPlot(comparison,440,pricing).markup;
+assert.match(plot,/<path d="M[^"]+ L[^"]+" stroke="#[A-F0-9]+" class="runtime-chart-line"/);
+assert.match(plot,/runtime-chart-partial/);
+assert.match(plot,/含工具与等待/);
+assert.match(plot,/API 等值 USD 估算/);
+assert.doesNotMatch(plot,/缓存读取（含于输入）/);
+const gapCall={...missingTiming,started_at:at,finished_at:new Date(now+6000).toISOString()};
+assert.match(runtimeChartPlot(runtimeChartTracks(runtimeChartSeries([pricedCall,gapCall]),fleet.roles,'all'),440,pricing).markup,/runtime-chart-gap/);
+const pricedFleet=runtimeFleet({...snapshot,pricing,invocations:[pricedCall,missingTiming],
+  gates:{...gates,P0:{...gates.P0,decision:'passed'},P4:{...gates.P4,decision:'passed'}}},definition);
+const pricedSummary=runtimeSummaryMarkup(pricedFleet);
+assert.match(pricedSummary,/当前阶段 <strong>P1<\/strong>.*验收阶段 <strong>1\/13<\/strong>.*任务 <strong>1\/2<\/strong>/);
+const pricedRole=pricedFleet.roles.find(role=>role.peer==='worker-03');
+const pricedCard=runtimeRoleMarkup(pricedRole,pricedFleet,{expanded:false,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
+assert.match(pricedCard,/Cost <b>部分 \$0\.000058<\/b>/);
+const receiptDetails=runtimeTechnicalMarkup('call',pricedFleet.calls[0],pricedFleet);
+assert.match(receiptDetails,/Flowline 输入 \/ 输出 \/ 缓存输入.*0\.000002 \/ 0\.00001 \/ 1e-7/);
+console.log('PASS: overlapping versus serial receipt TPS, deduplicated Flowline cost, partial coverage, and Agent SVG tracks.');
+
 const laterAt=new Date(now+5000).toISOString();
 const polled=runtimeObservation({...state,checked_at:laterAt,snapshot:{...snapshot,at:laterAt,invocations:samples}},live.snapshot,now+5000);
 const polledAgain=runtimeObservation({...state,checked_at:laterAt,snapshot:{...snapshot,at:laterAt,invocations:[...samples,...samples]}},polled.snapshot,now+5000);
@@ -233,7 +277,7 @@ if (process.argv[2]) {
   const realFleet = runtimeFleet(real,definition);
   const measured = realFleet.calls.filter(call=>runtimeCallRate(call)!==null);
   assert.ok(measured.some(call=>call.attribution.basis==='session_delta'));
-  assert.match(runtimeSummaryMarkup(realFleet), /调用平均 TPS（含工具\/等待） <strong>[\d.]+<\/strong>.*费用 <strong>未知/);
+  assert.match(runtimeSummaryMarkup(realFleet), /TPS <b>[\d.]+<\/b>.*Cost <b>/);
   const original=realFleet.tasks.find(task=>task.name==='接入 Windows 实时看板');
   assert.equal(runtimeAssignment(original,realFleet.tasks).original.source_peer,'governor');
   assert.ok(runtimeAssignment(original,realFleet.tasks).text.includes(String.raw`C:\Users\Administrator\agent-dashboard`));

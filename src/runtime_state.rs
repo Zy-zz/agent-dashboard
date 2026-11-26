@@ -62,6 +62,8 @@ struct Snapshot {
     tasks: Vec<Task>,
     gates: BTreeMap<String, Gate>,
     invocations: Vec<Invocation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pricing: Option<Pricing>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -146,6 +148,22 @@ struct Invocation {
     attribution: Option<Attribution>,
     #[serde(skip_serializing_if = "Option::is_none")]
     usage_gap: Option<UsageGap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_usd: Option<f64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PricingSource {
+    FlowlineLocalPlist,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Pricing {
+    source: PricingSource,
+    cache_mtime_ms: Option<u64>,
+    rates: BTreeMap<String, [f64; 3]>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -210,6 +228,34 @@ fn safe_task_text(value: &str, limit: usize) -> bool {
         && !value.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|part| part.len() >= 24)
 }
 
+fn validate_pricing(snapshot: &mut Snapshot) {
+    let (pricing, invocations) = (&mut snapshot.pricing, &mut snapshot.invocations);
+    if let Some(table) = pricing.as_mut() {
+        table.cache_mtime_ms = table.cache_mtime_ms.filter(|value| *value <= 8_640_000_000_000_000);
+        table.rates.retain(|model, rates| {
+            model.len() <= 64
+                && model.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte))
+                && rates.iter().all(|rate| rate.is_finite() && *rate >= 0.0)
+        });
+    }
+    for call in invocations.iter_mut() {
+        let is_priced = call.verified_model.as_deref().is_some_and(|model| {
+            pricing.as_ref().is_some_and(|table| table.rates.contains_key(model))
+        });
+        let has_usage = call.attribution.as_ref().is_some_and(|usage| {
+            let tokens = &usage.tokens;
+            matches!((tokens.input_tokens, tokens.cached_input_tokens, tokens.output_tokens),
+                (Some(input), Some(cached), Some(_)) if cached <= input)
+        });
+        call.estimated_usd = call.estimated_usd.filter(|usd| is_priced && has_usage && usd.is_finite() && *usd >= 0.0);
+    }
+    if let Some(table) = pricing.as_mut() {
+        table.rates.retain(|model, _| invocations.iter().any(|call| {
+            call.estimated_usd.is_some() && call.verified_model.as_ref() == Some(model)
+        }));
+    }
+}
+
 fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
     let file = open_state(path)?;
     let modified = file.metadata()?.modified()?;
@@ -230,6 +276,7 @@ fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid runtime state"));
     }
     if let Some(snapshot) = &mut state.snapshot {
+        validate_pricing(snapshot);
         for task in &mut snapshot.tasks {
             task.title = task.title.take().filter(|value| safe_task_text(value, 72));
             task.summary = task.summary.take().filter(|value| safe_task_text(value, 200));

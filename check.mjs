@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createContext,runInContext,runInNewContext} from 'node:vm';
 import {scenario,fleetScenario,scopeSummary,roleHasIssue,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
-import {runtimeChartSeries,runtimePointLabel,runtimeRateLabel,runtimeRateValue,runtimeUsageReadout} from './src/runtime.mjs';
+import {runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout} from './src/runtime.mjs';
 import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera,wheelCamera,zoomCameraAt,roleEdgeRoute,edgeArrowMarker,rolePositionKey,readRolePositions,movedRolePosition,resetRolePositions,layoutManualRoles,movedRoleEdgeRoute} from './src/layout.mjs';
 for(const mode of Object.keys(scenarioMeta))for(const checkpoint of [0,1,2]){
   const data=scenario(mode,checkpoint),rs=new Set(data.roles.map(r=>r.id)),as=new Set(data.agents.map(a=>a.id)),ts=new Set(data.tasks.map(t=>t.id));
@@ -155,7 +155,7 @@ const cssSource=readFileSync(new URL('./src/style.css',import.meta.url),'utf8');
 assert.match(cssSource,/html,body,\.viewport\s*\{\s*overscroll-behavior:none/);
 assert.match(cssSource,/\.node-inline\s*\{\s*overscroll-behavior:contain/);
 
-const selectedRole={id:'role-a',machine_id:'machine-a',cluster_id:'cluster-a'};
+const selectedRole={id:'role-a',machine_id:'machine-a',cluster_id:'cluster-a',peer:'worker-03',name:'worker-03'};
 const tinyFleet={mode:'runtime',sourceId:'source-a',meta:{code:'run-a'},roles:[selectedRole],tasks:[],
   machines:[{id:'machine-a'}],clusters:[{id:'cluster-a',machine_id:'machine-a',run_id:'run-a'}]};
 const boxes={'role-a':{width:216,height:154}},baseLayout=layoutFleet(tinyFleet,boxes);
@@ -174,7 +174,7 @@ const head={closest:()=>roleNode};
 const roleButton={dataset:{openRole:selectedRole.id},classList:{contains:name=>name==='node-trigger'},hasAttribute:()=>false,
   matches:s=>s===':focus-visible',closest:query=>query==='button'||query==='.node-trigger'?roleButton:
     query==='#viewport'?viewEvents:query==='.node-head'?head:null};
-const captureCalls=[], paintCalls=[], delegatedCopies=[];
+const captureCalls=[], paintCalls=[], delegatedCopies=[], fittedLayouts=[];
 let pageWheelOptions;
 const registerOwnEvent=ownEvents.addEventListener.bind(ownEvents);
 ownEvents.addEventListener=(type,listener,options)=>{
@@ -187,8 +187,8 @@ const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:sele
   data:tinyFleet,graph:baseLayout,autoLayout:baseLayout,camera:{...initialCamera},cameraTarget:null,cameraFrame:null,
   pending:null,savedCamera:null,layoutFrame:null,layoutAnimation:null,drag:null,rendering:false,ignoreClick:false,selected:null,renameRole:null,
   fleetKey:null,workflowDefinition:[],observation:{snapshot:{source_id:'source-a',at:'fixture'}},liveMode:true,showTasks:false,
-  metricsOpen:false,chartSelection:null,liveSeries:[],liveChartPin:null,
-  runtimeChartSeries,runtimePointLabel,runtimeRateLabel,runtimeRateValue,runtimeUsageReadout,bindChartPoints(){},h:String,
+  metricsOpen:false,chartSelection:null,liveSeries:[],liveChartPoints:[],liveChartPin:null,liveChartScope:'all',
+  runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout,bindChartPoints(){},h:String,
   openTasks:new Set(),openEvidence:new Set(),manualPositions:new Map(),positionsKey:'test-only',
   localStorage:{setItem:(_key,value)=>{stored=value;}},
   wheelCamera,rolePositionKey,movedRolePosition,layoutManualRoles,resetRolePositions,layoutFleet,
@@ -198,7 +198,7 @@ const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:sele
   openRuntimeTechnical:()=>false,copyIdentity:button=>delegatedCopies.push(button),
   paintLayout:(layout,sizing)=>{ctx.graph=layout;paintCalls.push({layout,sizing});},
   animateLayout:layout=>{ctx.graph=layout;},
-  moveCamera:()=>cameraMoves++,fittedCamera:()=>ctx.camera,
+  moveCamera:()=>cameraMoves++,fittedCamera:(layout,overview)=>{fittedLayouts.push({layout,overview});return ctx.camera; },
 });
 runInContext([cameraCode,roleCode,layoutCode,runtimeCode,chartCode,pointerCode,clickCode,fitCode].join('\n'),ctx);
 assert.equal(pageWheelOptions.passive,false);
@@ -306,9 +306,19 @@ finishPointer();
 assert.deepEqual(delegatedCopies,[copyButton]);
 assert.equal(nodeRenders,2);
 const otherKey=rolePositionKey({...tinyFleet,sourceId:'other-source'},selectedRole);
+const otherRun=rolePositionKey(tinyFleet,{...selectedRole,run_id:'other-run'});
+const retiredRole=rolePositionKey(tinyFleet,{...selectedRole,id:'retired'});
 ctx.manualPositions.set(otherKey,{x:123,y:456});
-runInContext('resetLayout()',ctx);
-assert.deepEqual([...ctx.manualPositions],[[otherKey,{x:123,y:456}]]);
+ctx.manualPositions.set(otherRun,{x:230,y:450});
+ctx.manualPositions.set(retiredRole,{x:900,y:800});
+const resetButton={id:'reset-layout',dataset:{},hasAttribute:()=>false,closest:query=>query==='button'?resetButton:null};
+dispatchTestEvent(ownEvents,resetButton,'click',{detail:0});
+assert.equal(ctx.pending,'fit-all');
+runInContext('performLayout()',ctx);
+assert.equal(cameraMoves,2);
+assert.equal(fittedLayouts.at(-1).overview,true);
+assert.deepEqual(fittedLayouts.at(-1).layout.positions,baseLayout.positions);
+assert.deepEqual([...ctx.manualPositions],[[otherKey,{x:123,y:456}],[otherRun,{x:230,y:450}]]);
 assert.deepEqual(layoutManualRoles(tinyFleet,baseLayout,readRolePositions(stored)).positions,baseLayout.positions);
 
 const copySource=slice('async function copyIdentity(', "for(const type of ['pointerover','focusin'])");
@@ -328,7 +338,7 @@ const range={value:'15'};
 const chartKey={};
 const chartHost={clientWidth:320,innerHTML:'',set textContent(value){this.innerHTML=value;}};
 Object.assign(wheelElements,{'time-chart':chartHost,'chart-range':range,'chart-tps':{closest:()=>chartKey},
-  'chart-time':{},'chart-reset':{},'runtime-chart-readout':{},'chart-cost':{textContent:'未知'}});
+  'chart-time':{},'chart-reset':{},'runtime-chart-legend':{dataset:{},querySelectorAll:()=>[]},'chart-cost':{closest:()=>({})}});
 const sampledCall={peer:'worker-03',reference:'window fixture',
   started_at:'2026-11-26T11:50:58Z',finished_at:'2026-11-26T11:51:01Z',
   attribution:{basis:'new_session',tokens:{output_tokens:3},elapsed_ms:3000}};
@@ -339,10 +349,20 @@ runInContext('renderRuntimeChart()',ctx);
 assert.equal(ctx.liveSeries.length,1);
 assert.match(chartHost.innerHTML,/data-chart-point="0"/);
 assert.match(wheelElements['chart-time'].textContent,/^1\/1/);
+const chooseScope=id=>{
+  const option={dataset:{chartScope:id},hasAttribute:()=>false,closest:query=>query==='button'?option:null};
+  dispatchTestEvent(ownEvents,option,'click',{detail:0});
+};
+assert.match(wheelElements['runtime-chart-legend'].innerHTML,/worker-03/);
+chooseScope('worker-03');
+assert.equal(ctx.liveChartScope,'worker-03');
+assert.match(chartHost.innerHTML,/stroke="#C9A4EF"/);
+chooseScope('all');
+assert.equal(ctx.liveChartScope,'all');
 const chartPoint={dataset:{chartPoint:'0'},hasAttribute:()=>false,closest:query=>query==='button'?chartPoint:null};
 ctx.updateChartReadout=()=>runInContext('updateRuntimeChartReadout(chartSelection)',ctx);
 dispatchTestEvent(ownEvents,chartPoint,'click');
-assert.equal(ctx.liveChartPin,sampledCall.reference);
+assert.equal(ctx.liveChartPin,'all:'+sampledCall.reference);
 
 const chartGraph=ctx.graph;
 const chartCamera={...ctx.camera};
@@ -350,7 +370,7 @@ const initialMarkup=chartHost.innerHTML;
 ctx.observation={status:'live',snapshot:{...firstSnapshot,at:'2026-11-26T12:06:01Z'}};
 runInContext('applyRuntimeObservation()',ctx);
 assert.equal(chartHost.innerHTML,initialMarkup);
-assert.equal(ctx.liveChartPin,sampledCall.reference);
+assert.equal(ctx.liveChartPin,'all:'+sampledCall.reference);
 
 dispatchTestEvent(ownEvents,chartPoint,'pointerdown');
 ctx.observation={status:'live',snapshot:{...firstSnapshot,at:'2026-11-26T12:06:05Z'}};
@@ -370,7 +390,7 @@ assert.strictEqual(ctx.graph,chartGraph);
 assert.deepEqual(ctx.camera,chartCamera);
 assert.equal(rendered,1);
 assert.equal(nodeRenders,2);
-assert.equal(cameraMoves,1);
+assert.equal(cameraMoves,2);
 
 range.value='all';
 runInContext('renderRuntimeChart()',ctx);
