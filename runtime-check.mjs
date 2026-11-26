@@ -82,6 +82,21 @@ const tech=runtimeTechnicalMarkup('task',named,fleet).replaceAll('&amp;','&');
 const dispatch=runtimeAssignment(named,fleet.tasks);
 assert.equal(dispatch.original.source_peer,'governor');
 assert.deepEqual(assignmentPreview(dispatch.text),{text:'Inspect <img src=x onerror=fixture>\nSecond line.',more:true});
+const shortCommit='9f208351';
+const shortText=`Check commit \`${shortCommit}\`, mac-browser-candidate-${shortCommit}.json and mac-live-token-proof-${shortCommit}.json. Keep deadbeef and 20261126.`;
+assert.equal(assignmentPreview('Commit hash (a1b2c3d).').text,'Commit hash ([技术引用省略]).');
+const shortAssignment={text:shortText,redacted:false,truncated:false};
+const shortFleet=runtimeFleet({...snapshot,tasks:[{...snapshot.tasks[0],assignment:shortAssignment},snapshot.tasks[1]]},definition);
+const shortTask=shortFleet.tasks.find(task=>task.owner==='worker-03');
+const ordinaryText=`Display ${shortCommit}, deadbeef and 20261126 as sample values.`;
+assert.deepEqual(assignmentPreview(ordinaryText),{text:ordinaryText,more:false});
+assert.deepEqual(assignmentPreview(shortText),{
+  text:'Check commit `[技术引用省略]`, mac-browser-candidate-[技术引用省略].json and mac-live-token-proof-[技术引用省略].json. Keep deadbeef and 20261126.',more:false
+});
+const shortCard=runtimeRoleMarkup(shortFleet.roles[1],shortFleet,{expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
+assert.ok(!shortCard.includes(shortCommit));
+assert.ok(shortCard.includes('Keep deadbeef and 20261126.'));
+assert.ok(runtimeTechnicalMarkup('assignment',shortTask,shortFleet).includes('<span>'+shortText+'</span>'));
 const longCommit='d'.repeat(40), exactTimestamp='2026-11-26T12:06:05.123Z';
 const promptStart=`\nCompare ${worker}, ${longCommit}, and ${exactTimestamp}.`;
 const promptEnd='\n\nFinal line.';

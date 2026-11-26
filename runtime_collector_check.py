@@ -118,24 +118,62 @@ class CollectorCheck(unittest.TestCase):
         source = synthetic_snapshot()
         raw = source["tasks"][0]
         original = raw["history"][0]
-        raw["history"] = [
-            {**original, "role": "developer", "parts": [{"kind": "text", "text": UNSAFE}]},
-            {**original, "contextId": "unrelated-context", "parts": [{"kind": "text", "text": UNSAFE}]},
-            {**original, "parts": [*original["parts"], {"kind": "data", "data": {"stderr": UNSAFE}}]},
+        control = original["metadata"]["runtime"]
+        labels = {"title": "Verify creation", "summary": "Check dispatch and callback."}
+        raw["metadata"].update(labels)
+        control.update(labels)
+        raw["history"].extend([
             {**original, "metadata": {"runtime": {"mode": "note"}}, "parts": [{"kind": "text", "text": UNSAFE}]},
             {**original, "parts": [{"kind": "text", "text": UNSAFE}]},
-        ]
-        tasks = collector.project(source, WORKFLOW)["tasks"]
-        self.assertEqual(tasks[0]["assignment"], {"text": DISPATCH, "redacted": False, "truncated": False})
-        self.assertNotIn("assignment", tasks[1])
-        self.assertEqual(tasks[1]["type"], "callback")
-        self.assertNotIn(UNSAFE, json.dumps(tasks))
+        ])
+        for explicit_mode in (True, False):
+            with self.subTest(explicit_mode=explicit_mode):
+                if not explicit_mode:
+                    del control["mode"]
+                tasks = collector.project(source, WORKFLOW)["tasks"]
+                self.assertEqual(tasks[0]["assignment"], {"text": DISPATCH, "redacted": False, "truncated": False})
+                self.assertEqual({key: tasks[0][key] for key in labels}, labels)
+                self.assertEqual(tasks[1]["type"], "callback")
+                self.assertEqual(tasks[1]["source_task_id"], tasks[0]["id"])
+                self.assertEqual(tasks[1]["source_peer"], tasks[0]["owner"])
+                self.assertEqual(tasks[1]["owner"], tasks[0]["callback_peer"])
+                self.assertNotIn("assignment", tasks[1])
+                self.assertNotIn(UNSAFE, json.dumps(tasks))
 
-        first_note = {**original, "metadata": {"runtime": {"mode": "note"}}}
-        raw["history"] = [first_note, original]
+    def test_only_position_zero_can_supply_a_dispatch(self):
+        source = synthetic_snapshot()
+        raw = source["tasks"][0]
+        original = raw["history"][0]
+        control = original["metadata"]["runtime"]
+        bad_entries = {
+            "non_message": None,
+            "non_user": {**original, "role": "developer"},
+            "wrong_task": {**original, "taskId": CALLBACK},
+            "wrong_context": {**original, "contextId": CALLBACK},
+            "missing_message_id": {key: value for key, value in original.items() if key != "messageId"},
+            "malformed_parts": {**original, "parts": [original["parts"][0], {"kind": "data", "data": []}]},
+            "malformed_metadata": {**original, "metadata": []},
+            "malformed_runtime": {**original, "metadata": {"runtime": None}},
+            "note": {**original, "metadata": {"runtime": {**control, "mode": "note"}}},
+            "unsupported_mode": {**original, "metadata": {"runtime": {**control, "mode": "unsupported"}}},
+            "null_mode": {**original, "metadata": {"runtime": {**control, "mode": None}}},
+            "gate_decision": {**original, "metadata": {"runtime": {**control, "gate_decision": {"decision": "passed"}}}},
+            "wrong_stage": {**original, "metadata": {"runtime": {**control, "stage": "P1"}}},
+        }
+        for case, first in bad_entries.items():
+            with self.subTest(case=case):
+                raw["history"] = [first, original]
+                self.assertNotIn("assignment", collector.project(source, WORKFLOW)["tasks"][0])
+
+        raw["history"] = []
         self.assertNotIn("assignment", collector.project(source, WORKFLOW)["tasks"][0])
-        raw["history"] = [{**original, "parts": [{"kind": "text", "text": []}]}]
-        self.assertNotIn("assignment", collector.project(source, WORKFLOW)["tasks"][0])
+
+        raw = source["tasks"][1]
+        notification = raw["history"][0]
+        raw["history"] = [{**notification, "messageId": None}, notification]
+        task = collector.project(source, WORKFLOW)["tasks"][1]
+        self.assertNotEqual(task["type"], "callback")
+        self.assertNotIn("assignment", task)
 
     def test_dispatch_redaction_and_bounds(self):
         tokens = ("fixture-plaintext-value", "fixture-quoted-value", "fixture-suffix",

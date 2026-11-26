@@ -148,28 +148,45 @@ def display_text(value, limit):
 
 
 def dispatch_message(raw, meta):
-    """Find the original linked inbound message, never promote an appended note."""
+    """Project a verified creation message at the first history position."""
     task_id = match(raw.get("id"), UUID)
     context = match(raw.get("contextId"), UUID)
     if (raw.get("kind") != "task" or not task_id or not context
             or not match(meta.get("owner"), PEER) or not match(meta.get("source_peer"), rf"{PEER}|operator")
             or meta.get("execution_backend") != "codex-cli"):
         return None, None
-    for message in map(object_fields, entries(raw.get("history"))):
-        if (message.get("kind") != "message" or message.get("role") != "user"
-                or message.get("taskId") != task_id or message.get("contextId") != context):
-            continue
-        control = object_fields(object_fields(message.get("metadata")).get("runtime"))
-        mode = control.get("mode")
-        if mode == "notification":
-            return "callback", None
-        if (mode != "task" or not match(message.get("messageId"), UUID) or control.get("gate_decision")
-                or control.get("stage") != meta.get("stage")
-                or control.get("task_type", "implementation") != meta.get("task_type")
-                or control.get("review_of_task_id") != meta.get("review_of_task_id")):
-            return None, None
-        return None, dispatch_text(message.get("parts"))
-    return None, None
+
+    history = entries(raw.get("history"))
+    message = object_fields(history[0]) if history else {}
+    if (message.get("kind") != "message" or message.get("role") != "user"
+            or message.get("taskId") != task_id or message.get("contextId") != context
+            or not match(message.get("messageId"), UUID)):
+        return None, None
+
+    metadata = message.get("metadata", {})
+    control = metadata.get("runtime", {}) if isinstance(metadata, dict) else None
+    if not isinstance(control, dict):
+        return None, None
+    mode = control.get("mode", "task")
+    if (mode not in ("task", "notification")
+            or (mode == "notification" and meta.get("owner") != "governor")
+            or control.get("gate_decision")
+            or control.get("stage") != meta.get("stage")
+            or control.get("task_type", "implementation") != meta.get("task_type")
+            or control.get("review_of_task_id") != meta.get("review_of_task_id")):
+        return None, None
+
+    parts = entries(message.get("parts"))
+    if not parts or not all(
+        isinstance(part, dict)
+        and ((part.get("kind") == "text" and isinstance(part.get("text"), str))
+             or (part.get("kind") == "data" and isinstance(part.get("data"), dict)))
+        for part in parts
+    ):
+        return None, None
+    if mode == "notification":
+        return "callback", None
+    return None, dispatch_text(parts)
 
 
 def internal_payload(text):
