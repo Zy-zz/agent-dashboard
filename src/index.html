@@ -11,11 +11,15 @@
 <section id="metrics-dock" class="metrics-dock" aria-label="全部机器 TPS 与费用时间图"><h2 class="sr-only">TPS 与费用时间图</h2>
 <div id="chart-handle" class="chart-handle"><button id="chart-move" class="icon-button" data-icon="grip" aria-label="移动时间图，方向键调整位置" title="拖动 · 方向键移动"></button><span class="chart-window-icon" title="全部机器的汇总指标" data-icon="chart" aria-hidden="true"></span><select id="chart-range" aria-label="时间范围"><option value="5">最近 5 分钟</option><option value="15">最近 15 分钟</option><option value="all">全程</option><option value="custom">自定义时间</option></select><button id="chart-close" class="icon-button" data-icon="reset" aria-label="关闭时间图" title="关闭时间图"></button></div>
 <div id="chart-custom" class="chart-custom" hidden><input id="chart-from" type="time" aria-label="开始时间" required><span aria-hidden="true">—</span><input id="chart-to" type="time" aria-label="结束时间" required></div>
-<div class="chart-readout"><span class="chart-key tps-key">TPS <strong id="chart-tps">—</strong><small>tok/s</small></span><span class="chart-key cost-key">Cost <strong id="chart-cost">—</strong><small id="chart-cost-unit">/5m</small></span><span id="chart-time" class="chart-time">5m</span><button id="chart-reset" class="icon-button" data-icon="reset" aria-label="清除时间点选择" title="清除选择" hidden></button></div><div id="time-chart" class="time-chart"></div></section>
+<div class="chart-readout"><span class="chart-key tps-key"><span id="chart-tps-label">TPS</span> <strong id="chart-tps">—</strong><small>tok/s</small></span><span class="chart-key cost-key">Cost <strong id="chart-cost">—</strong><small id="chart-cost-unit">/5m</small></span><span id="chart-time" class="chart-time">5m</span><button id="chart-reset" class="icon-button" data-icon="reset" aria-label="清除时间点选择" title="清除选择" hidden></button></div><div id="runtime-chart-readout" class="runtime-chart-readout" hidden></div><div id="time-chart" class="time-chart"></div></section>
 </main>
 <dialog id="workflow-dialog" class="workflow-dialog" aria-labelledby="workflow-title">
   <header class="workflow-header"><h2 id="workflow-title">总流程</h2><form method="dialog"><button class="icon-button" aria-label="关闭总流程">×</button></form></header>
   <div id="workflow-source" class="runtime-source"></div>
   <div class="workflow-content"><div id="workflow-graph" class="workflow-graph"></div><section id="workflow-detail" class="workflow-detail" aria-label="选中阶段详情" aria-live="polite"></section></div>
+</dialog>
+<dialog id="runtime-technical-dialog" class="runtime-technical-dialog" aria-labelledby="runtime-technical-title">
+  <header class="workflow-header"><h2 id="runtime-technical-title">技术详情</h2><form method="dialog"><button class="icon-button" aria-label="关闭技术详情">×</button></form></header>
+  <div id="runtime-technical-content" class="runtime-technical-content"></div>
 </dialog>
 <script type="application/json" id="workflow-definition">[]</script><div id="announcement" class="sr-only" aria-live="polite"></div></body></html>

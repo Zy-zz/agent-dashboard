@@ -1,3 +1,5 @@
+import {rectanglePort,edgeArrowMarker} from './layout.mjs';
+
 export const runtimeSchema = 'vasp-dashboard-runtime-v1';
 const staleMs = 30_000;
 const healthLabels = {loading:'正在连接',live:'实时',stale:'数据已过期',unavailable:'来源不可用',failed:'采集失败',demo:'静态示例'};
@@ -18,11 +20,10 @@ const cliLabels = {
   submitted:'已提交',working:'运行中',completed:'CLI 已完成',failed:'失败',
   canceled:'已取消','input-required':'等待输入',rejected:'被拒绝',unknown:'未知',
 };
-const kindLabels = {implementation:'实现',validation:'验证',coordination:'调度',review:'独立审查','model-proof':'模型取证',callback:'回调接收'};
 const gateLabels = {passed:'已验收',failed:'验收失败',unknown:'验收未知',planned:'计划中'};
 const roleMarks = {coordination:'lead',discovery:'research','scientific-implementation':'test','dashboard-implementation':'build','independent-review':'verify'};
 const roleLabels = {idle:'空闲',running:'运行中',submitted:'已提交',completed:'CLI 已完成',failed:'失败',blocked:'受阻',canceled:'已取消',unknown:'未知'};
-const usageLabels = {input_tokens:'输入',output_tokens:'输出',cached_input_tokens:'缓存读取',cache_write_input_tokens:'缓存写入',reasoning_output_tokens:'推理输出'};
+const usageLabels = {input_tokens:'输入',cached_input_tokens:'缓存读取（含于输入）',output_tokens:'输出',reasoning_output_tokens:'推理（含于输出）',cache_write_input_tokens:'缓存写入'};
 const peerPattern = /^(?:governor|worker-[0-9]{2})$/;
 const taskPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hostPattern = /^zy-[a-z0-9-]{1,20}-[0-9]{2}$/;
@@ -30,7 +31,98 @@ const runPattern = /^vasp-personal(?:-[a-z0-9-]{1,24})?$/;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const has = (record, key) => Object.hasOwn(record, key);
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
-const clock = value => stamp(value) ? `<time datetime="${esc(value)}">${esc(value)}</time>` : '时间未知';
+const localTime = new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+const clock = value => stamp(value) ? `<time datetime="${esc(value)}" title="${esc(value)}">${esc(localTime.format(new Date(value)))}</time>` : '时间未知';
+
+export const runtimeRateLabel = '调用平均 TPS（含工具/等待）';
+const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值'};
+const rateBasis = '本次可归因输出令牌 ÷ CLI 调用起止时间（含工具与等待）';
+const invalidLabelChar = /[^A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]/u;
+const privateLabel = /\b(?:token|secret|password|cookie|bearer|authorization|credential|api[ -]?key|private[ -]?key)\b|[A-Za-z0-9-]{24,}|密码|密钥|凭据|口令/iu;
+const legacyP0Names = {
+  'governor:coordination:4e870e13-1e90-4bc1-9f48-dd76ccd8810d':'统筹运行环境与看板接入',
+  'governor:coordination:3d5170dd-81fa-4a95-a53a-efdc00c39570':'安排总流程布局修正',
+  'governor:coordination:df829976-47df-413e-998f-e0cd1c8d0398':'组织 P0 独立复核',
+  'governor:coordination:b0d03584-0ae3-458c-b1a3-4651f21d9172':'安排看板交互与用量维护',
+  'worker-01:implementation:d109fa5f-67ca-4fc2-b7e7-e0685545744c':'整理运行流程、取证和交接记录',
+  'worker-03:implementation:3676cd87-639b-4dcb-9bf7-fe58b7e2d77c':'接入 Windows 实时看板',
+  'worker-03:implementation:ffc5d3cd-09cd-40e1-84cd-6b8500732c7b':'稳定总流程详情布局',
+  'worker-03:implementation:782accd4-9f38-4935-82aa-803467212a16':'改进看板手势、用量、任务显示和箭头',
+};
+
+function safeDisplay(value, limit){
+  if(typeof value!=='string'||value.length>limit)return null;
+  const text=value.trim();
+  return !invalidLabelChar.test(value)&&!privateLabel.test(text)&&text?text:null;
+}
+
+function validCount(value){return Number.isSafeInteger(value)&&value>=0;}
+const countLabel = value => validCount(value) ? value.toLocaleString('zh-CN') : '未知';
+export const runtimeRateValue = rate => Number.isFinite(rate) ? rate.toFixed(1) : '未知';
+
+function callUsage(call){
+  return has(usageProvenance,call?.attribution?.basis) ? call.attribution : null;
+}
+
+export function runtimeCallRate(call){
+  const usage=callUsage(call), output=usage?.tokens?.output_tokens, elapsed=usage?.elapsed_ms;
+  return validCount(output)&&validCount(elapsed)&&elapsed>0 ? output*1000/elapsed : null;
+}
+
+function uniqueRuntimeCalls(calls){
+  const byRef=new Map();
+  for(const call of calls){
+    const prior=byRef.get(call.reference);
+    if(!prior||(!prior.finished_at&&call.finished_at))byRef.set(call.reference,call);
+  }
+  return [...byRef.values()];
+}
+
+export function runtimeUsageStats(calls){
+  const unique=uniqueRuntimeCalls(calls);
+  const counts=Object.fromEntries(Object.keys(usageLabels).map(key=>[key,{count:0,total:null}]));
+  let measured=0, output=0, elapsed=0;
+  for(const call of unique){
+    const usage=callUsage(call);
+    for(const [key,metric] of Object.entries(counts)){
+      const value=usage?.tokens?.[key];
+      if(validCount(value)){metric.total=(metric.count?metric.total:0)+value;metric.count++;}
+    }
+    if(runtimeCallRate(call)!==null){measured++;output+=usage.tokens.output_tokens;elapsed+=usage.elapsed_ms;}
+  }
+  for(const metric of Object.values(counts)){if(!validCount(metric.total))metric.total=null;}
+  return {count:unique.length,measured,counts,rate:measured&&validCount(output)&&validCount(elapsed)?output*1000/elapsed:null};
+}
+
+export function runtimeChartSeries(calls, minutes=null, now=Date.now()){
+  const since=minutes===null ? -Infinity : now-minutes*60_000;
+  return uniqueRuntimeCalls(calls).map(call=>({call,at:call.finished_at??call.started_at,rate:runtimeCallRate(call)}))
+    .filter(point=>stamp(point.at)&&Date.parse(point.at)>=since).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+}
+
+function countsMarkup(tokens, compact=false){
+  const short={input_tokens:'输入',cached_input_tokens:'缓存读取',output_tokens:'输出',reasoning_output_tokens:'推理'};
+  return Object.entries(usageLabels).filter(([key])=>!compact||has(short,key))
+    .map(([key,label])=>`<span title="${label}">${compact?short[key]:label} <b>${countLabel(tokens?.[key])}</b></span>`).join('');
+}
+export function runtimeUsageReadout(calls){
+  const stats=runtimeUsageStats(calls);
+  const counts=Object.entries(stats.counts).map(([key,{total,count}])=>
+    `<span>${usageLabels[key]} <b>${countLabel(total)}</b>${count&&count<stats.count?` <small>${count}/${stats.count} 次</small>`:''}</span>`).join('');
+  return {rate:runtimeRateValue(stats.rate),counts,coverage:`${stats.measured}/${stats.count} 次有可归因输出和用时`};
+}
+
+function observationGap(call){
+  if(!call)return '暂无已结束调用';
+  if(call.usage_gap==='unattributed')return '会话累计值缺少可比较基线';
+  if(!callUsage(call))return '回执未提供可归因用量';
+  if(runtimeCallRate(call)===null)return '缺少输出计数或调用用时';
+  return null;
+}
+
+export function runtimePointLabel(point){
+  return `${localTime.format(new Date(point.at))} · ${point.call.peer} · ${point.rate===null?observationGap(point.call):runtimeRateLabel+' '+runtimeRateValue(point.rate)}`;
+}
 
 function validRuntimeSnapshot(snapshot) {
   if (!snapshot || !stamp(snapshot.at) || !hostPattern.test(snapshot.machine?.name) || !runPattern.test(snapshot.run_id)) return false;
@@ -39,7 +131,7 @@ function validRuntimeSnapshot(snapshot) {
     Array.isArray(snapshot.agents) && snapshot.agents.some(agent => agent?.id === 'governor') &&
     snapshot.agents.every(agent => peerPattern.test(agent?.id)) &&
     Array.isArray(snapshot.tasks) && snapshot.tasks.every(task => taskPattern.test(task?.id) && peerPattern.test(task.owner) && Array.isArray(task.artifact_ids)) &&
-    Array.isArray(snapshot.invocations) && snapshot.invocations.every(call => peerPattern.test(call?.peer) && taskPattern.test(call.task_id) && stamp(call.started_at) && Array.isArray(call.usage)) &&
+    Array.isArray(snapshot.invocations) && snapshot.invocations.every(call => peerPattern.test(call?.peer) && taskPattern.test(call.task_id) && stamp(call.started_at) && typeof call.reference==='string' && Array.isArray(call.usage)) &&
     snapshot.gates && Array.from({length:13}, (_, i) => snapshot.gates[`P${i}`]).every(gate => gate && has(gateLabels, gate.decision) && Array.isArray(gate.evidence));
 }
 
@@ -89,148 +181,218 @@ export function runtimeStatusMarkup(observation) {
     (checked_at ? `<span>采集时间 ${clock(checked_at)}</span>` : '');
 }
 
-export function runtimeTaskTitle(task) {
-  const kind = has(kindLabels, task.type) ? kindLabels[task.type] : '任务';
-  return task.stage ? `${task.stage} ${kind}` : kind;
+function runtimeTaskId(task){return task.task_id??task.id;}
+
+export function runtimeTaskTitle(task, stages=new Map()){
+  const author=safeDisplay(task.title,72);
+  if(author)return author;
+  const known=task.stage==='P0'?legacyP0Names[`${task.owner}:${task.type}:${runtimeTaskId(task)}`]:null;
+  if(known)return known;
+  if(task.type==='model-proof')return '核验模型与运行配置';
+  if(task.type==='callback')return '接收完成回调';
+  if(task.stage==='P1'&&task.type==='implementation'&&task.owner==='worker-01')return '盘点 p4vasp 与 VESTA 原版界面';
+  const action={implementation:'实施',validation:'验证',review:'独立审查',coordination:'统筹'};
+  const name=stages.get(task.stage);
+  return name&&action[task.type] ? `${action[task.type]}${name}` : task.stage&&action[task.type] ? `${action[task.type]} ${task.stage} 阶段工作` : '任务名称未提供';
 }
 
-function roleState(tasks) {
-  const active = ['working','submitted','input-required'].map(state => tasks.find(task => task.state === state)).find(Boolean);
-  const current = active ?? tasks[0];
-  const states = {working:'running',submitted:'submitted',completed:'completed',failed:'failed',canceled:'canceled','input-required':'blocked',rejected:'failed'};
-  return {state:current ? (has(states,current.state) ? states[current.state] : 'unknown') : 'idle',
-    task:current ? runtimeTaskTitle(current) : '暂无任务'};
+function describeTasks(records, definition){
+  const stages=new Map(definition.map(stage=>[stage.id,stage.name]));
+  const recordsById=new Map(records.map(task=>[task.id,task]));
+  return records.map((task,uiIndex)=>{
+    const source=recordsById.get(task.source_task_id);
+    const reviewed=recordsById.get(task.review_of_task_id);
+    let name=runtimeTaskTitle(task,stages);
+    if(!safeDisplay(task.title,72)){
+      if(task.type==='callback'&&source?.owner===task.source_peer&&source)name=`接收「${runtimeTaskTitle(source,stages)}」的回调`;
+      if(task.type==='review'&&reviewed?.stage===task.stage&&reviewed)name=`独立审查「${runtimeTaskTitle(reviewed,stages)}」`;
+    }
+    return {...task,uiIndex,task_id:task.id,name,description:safeDisplay(task.summary,200)};
+  });
 }
 
-export function runtimeFleet(snapshot) {
-  const data = {mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id ?? 'VASP'},
+function roleState(tasks){
+  const active=['working','submitted','input-required'].map(state=>tasks.find(task=>task.state===state)).find(Boolean);
+  const current=active??tasks[0];
+  const states={working:'running',submitted:'submitted',completed:'completed',failed:'failed',canceled:'canceled','input-required':'blocked',rejected:'failed'};
+  return {state:current?(has(states,current.state)?states[current.state]:'unknown'):'idle',task:current?.name??'暂无任务'};
+}
+
+export function runtimeFleet(snapshot, definition=[]){
+  const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??'VASP'},
     machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot};
-  if (!snapshot) return data;
-  const machine = {...snapshot.machine,status:'online',os:snapshot.machine.os ?? '系统未知'};
-  const source = snapshot.source_id;
-  const cluster = {id:source,machine_id:machine.id,name:'VASP 个人复刻',runtime:`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
-  const roleId = peer => `${source}:role:${peer}`;
+  if(!snapshot)return data;
+  const machine={...snapshot.machine,status:'online',os:snapshot.machine.os??'系统未知'};
+  const source=snapshot.source_id;
+  const cluster={id:source,machine_id:machine.id,name:'VASP 个人复刻',runtime:`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
+  const roleId=peer=>`${source}:role:${peer}`;
   data.machines.push(machine);
   data.clusters.push(cluster);
-  data.tasks = [...snapshot.tasks].sort((a,b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''))).map(task => ({
-    ...task,id:`${source}:task:${task.id}`,task_id:task.id,role:roleId(task.owner),name:runtimeTaskTitle(task),cluster_id:cluster.id,run_id:snapshot.run_id,
+  data.calls=uniqueRuntimeCalls(snapshot.invocations).map((call,uiIndex)=>({...call,uiIndex}));
+  data.tasks=describeTasks(snapshot.tasks,definition).sort((a,b)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).map(task=>({
+    ...task,id:`${source}:task:${task.id}`,role:roleId(task.owner),cluster_id:cluster.id,run_id:snapshot.run_id,
   }));
-  for (const peer of snapshot.agents) {
-    const id = roleId(peer.id);
-    const tasks = data.tasks.filter(task => task.owner === peer.id);
-    const calls = snapshot.invocations.filter(call => call.peer === peer.id).sort((a,b) => b.started_at.localeCompare(a.started_at));
-    const state = roleState(tasks);
+  for(const peer of snapshot.agents){
+    const id=roleId(peer.id);
+    const tasks=data.tasks.filter(task=>task.owner===peer.id);
+    const calls=data.calls.filter(call=>call.peer===peer.id).sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
+    const state=roleState(tasks);
     data.roles.push({
-      id,peer:peer.id,name:peer.id,initial:peer.id === 'governor' ? 'G' : peer.id.slice(-2),
-      brief:peer.role ?? '职责未知',kind:has(roleMarks,peer.role) ? roleMarks[peer.role] : 'build',
+      id,peer:peer.id,name:peer.id,initial:peer.id==='governor'?'G':peer.id.slice(-2),
+      brief:peer.role??'职责未知',kind:has(roleMarks,peer.role)?roleMarks[peer.role]:'build',
       runtime:cluster.runtime,machine_id:machine.id,cluster_id:cluster.id,calls,tasks,...state,
     });
     data.agents.push({id:`${source}:agent:${peer.id}`,role_id:id,alias:peer.id,state:state.state,machine_id:machine.id,cluster_id:cluster.id});
   }
-  const peers = new Set(snapshot.agents.map(peer => peer.id));
-  const links = new Map();
-  for (const task of snapshot.tasks) {
-    if (task.source_peer === task.owner || !peers.has(task.source_peer) || !peers.has(task.owner)) continue;
-    const callback = task.type === 'callback';
-    const kind = callback ? 'message' : 'delegates';
-    const key = `${task.source_peer}:${task.owner}:${kind}`;
-    links.set(key, {from:roleId(task.source_peer),to:roleId(task.owner),kind,label:callback ? '完成回调' : '任务分派',feedback:callback});
+  const peers=new Set(snapshot.agents.map(peer=>peer.id));
+  const links=new Map();
+  for(const task of [...data.tasks].reverse()){
+    if(task.source_peer===task.owner||!peers.has(task.source_peer)||!peers.has(task.owner))continue;
+    const callback=task.type==='callback';
+    const kind=callback?'message':'delegates';
+    const key=`${task.source_peer}:${task.owner}:${kind}`;
+    links.set(key,{from:roleId(task.source_peer),to:roleId(task.owner),kind,label:callback?'完成回调':'任务分派',feedback:callback,taskName:task.name});
   }
-  data.edges = [...links.values()];
+  data.edges=[...links.values()];
   return data;
 }
 
-export function callbackSummary(task, tasks) {
-  if (!task.callback_peer) return null;
-  const taskId = task.task_id ?? task.id;
-  const target = tasks.find(candidate => candidate.type === 'callback' && candidate.owner === task.callback_peer &&
-    candidate.source_peer === task.owner && candidate.source_task_id === taskId);
-  if (target) return `${task.callback_peer} · 接收任务 ${target.task_id ?? target.id} · ${has(cliLabels,target.state) ? cliLabels[target.state] : cliLabels.unknown}`;
-  const status = ['submitted','working','input-required'].includes(task.state) ? '等待任务结束' : '送达状态未知';
-  return `${task.callback_peer} · ${status}`;
+function callbackReceipt(task,tasks){
+  return tasks.find(candidate=>candidate.type==='callback'&&candidate.owner===task.callback_peer&&
+    candidate.source_peer===task.owner&&candidate.source_task_id===runtimeTaskId(task));
 }
 
+export function callbackSummary(task,tasks){
+  if(!task.callback_peer)return null;
+  const target=callbackReceipt(task,tasks);
+  if(target)return `${task.callback_peer} · ${target.name??runtimeTaskTitle(target)} · ${has(cliLabels,target.state)?cliLabels[target.state]:cliLabels.unknown}`;
+  const status=['submitted','working','input-required'].includes(task.state)?'等待任务结束':'送达状态未知';
+  return `${task.callback_peer} · ${status}`;
+}
 function taskStateMarkup(task) {
   const state = has(cliLabels, task.state) ? task.state : 'unknown';
   return `<span class="task-state ${state === 'working' ? 'running' : state}" title="${state}">${cliLabels[state]}</span>`;
 }
 
-function runtimeTaskList(tasks, allTasks) {
-  if (!tasks.length) return '<p class="runtime-none">暂无已分配任务</p>';
-  return `<ul class="runtime-items">${tasks.map(task => {
-    const callback = callbackSummary(task, allTasks);
-    return `<li><div class="runtime-task-line"><strong>${esc(runtimeTaskTitle(task))} · ${esc(task.owner)}</strong>${taskStateMarkup(task)}</div>` +
-      `<code>${esc(task.task_id ?? task.id)}</code><div>更新 ${clock(task.updated_at)}</div>` +
-      (task.source_peer ? `<div>来源 ${esc(task.source_peer)}${task.source_task_id ? ` · <code>${esc(task.source_task_id)}</code>` : ''}</div>` : '') +
-      (task.review_of_task_id ? `<div>审查对象 <code>${esc(task.review_of_task_id)}</code></div>` : '') +
-      (callback ? `<div>完成回调 ${esc(callback)}</div>` : '') + '</li>';
+const activities={submitted:'等待执行',working:'正在执行，结果待返回',failed:'执行失败',canceled:'已取消',
+  'input-required':'等待补充输入',rejected:'执行请求被拒绝',unknown:'执行状态未知'};
+
+function taskActivity(task){
+  if(task.state!=='completed')return activities[task.state]??activities.unknown;
+  const count=task.artifact_ids.length;
+  if(!count)return '本次结果未记录';
+  return `${task.type==='review'?'审查':'执行'}回执已登记 · ${count} 份结果引用`;
+}
+
+function runtimeTaskList(tasks, allTasks){
+  if(!tasks.length)return '<p class="runtime-none">暂无已分配任务</p>';
+  return `<ul class="runtime-items">${tasks.map(task=>{
+    const source=allTasks.find(item=>runtimeTaskId(item)===task.source_task_id&&item.owner===task.source_peer);
+    const callback=callbackSummary(task,allTasks);
+    return `<li><div class="runtime-task-line"><strong>${esc(task.name)} · ${esc(task.owner)}</strong>${taskStateMarkup(task)}</div>`+
+      (task.description?`<div>${esc(task.description)}</div>`:'')+
+      `<div>${taskActivity(task)} · 更新 ${clock(task.updated_at)}</div>`+
+      (task.source_peer?`<div>来源 ${esc(task.source_peer)}${source?' · '+esc(source.name):task.source_task_id?' · 来源任务名称未记录':''}</div>`:'')+
+      (callback?`<div>完成回调 ${esc(callback)}</div>`:'')+
+      `<button class="runtime-tech-button" data-tech-task="${task.uiIndex}">任务技术详情</button></li>`;
   }).join('')}</ul>`;
 }
 
-function callLabel(call) {
-  if (call?.verified_model && call.verified_effort) return `${call.verified_model} · ${call.verified_effort} · 已验证`;
-  if (call?.requested_model || call?.requested_effort) return `${call.requested_model ?? '模型未知'} · ${call.requested_effort ?? '力度未知'} · 已请求`;
+function callLabel(call){
+  if(call?.verified_model&&call.verified_effort)return `${call.verified_model} · ${call.verified_effort} · 已验证`;
+  if(call?.requested_model||call?.requested_effort)return `${call.requested_model??'模型未知'} · ${call.requested_effort??'力度未知'} · 已请求`;
   return '模型与力度未知';
 }
 
-function runtimeCalls(calls) {
-  if (!calls.length) return '<p class="runtime-none">暂无调用回执</p>';
-  return `<ul class="runtime-items">${calls.map(call => {
-    const usage = call.usage.map(event => Object.entries(usageLabels)
-      .filter(([key]) => Number.isSafeInteger(event?.[key]) && event[key] >= 0)
-      .map(([key,label]) => `${label} ${event[key].toLocaleString()}`).join(' · ')).filter(Boolean);
-    return `<li><strong>${esc(callLabel(call))}</strong><div>开始 ${clock(call.started_at)}</div>` +
-      (call.finished_at ? `<div>结束 ${clock(call.finished_at)}</div>` : '') +
-      (call.read_only_verified ? '<div>只读沙箱已验证</div>' : '') +
-      (usage.length ? usage.map(counts => `<div>${counts}</div>`).join('') : '<div>令牌用量未知</div>') +
-      `<code>${esc(call.reference)}</code></li>`;
+function usageProvenanceLabel(call){
+  const usage=callUsage(call);
+  return usage?`CLI 回执 · ${usageProvenance[usage.basis]}`:observationGap(call);
+}
+
+function runtimeCalls(calls){
+  if(!calls.length)return '<p class="runtime-none">暂无调用回执</p>';
+  return `<ul class="runtime-items">${calls.map(call=>{
+    const usage=callUsage(call);
+    const rate=runtimeCallRate(call);
+    const gap=observationGap(call);
+    return `<li><strong>${esc(callLabel(call))}</strong><div>开始 ${clock(call.started_at)}${call.finished_at?' · 结束 '+clock(call.finished_at):''}</div>`+
+      (call.read_only_verified?'<div>只读沙箱已验证</div>':'')+
+      `<div>${esc(usageProvenanceLabel(call))}</div>`+
+      (usage?`<div class="runtime-counts">${countsMarkup(usage.tokens)}</div>`:'')+
+      `<div title="${rateBasis}">${runtimeRateLabel} <b>${runtimeRateValue(rate)}</b>${usage&&gap?' · '+gap:''}</div>`+
+      `<button class="runtime-tech-button" data-tech-call="${call.uiIndex}">调用技术详情</button></li>`;
   }).join('')}</ul>`;
 }
 
-export function runtimeSummaryMarkup(data) {
-  if (!data.snapshot) return '';
-  const gates = Object.values(data.snapshot.gates);
-  const passed = Object.entries(data.snapshot.gates).filter(([id,gate]) => ['P0','P1','P2','P3'].includes(id) && gate.decision === 'passed').length;
-  const active = data.roles.filter(role => role.state === 'running').length;
-  const completed = data.tasks.filter(task => task.state === 'completed').length;
-  return `<span class="summary-accepted" title="流程验收">验收 <strong>${passed}/${gates.length}</strong></span>` +
-    `<span title="CLI 已完成任务">CLI <strong>${completed}/${data.tasks.length}</strong></span>` +
-    `<span title="运行中角色">运行 <strong>${active}</strong></span>` +
-    '<span>TPS <strong>未知</strong></span><span>Cost <strong>未知</strong></span>';
+export function runtimeSummaryMarkup(data){
+  if(!data.snapshot)return '';
+  const gates=Object.values(data.snapshot.gates);
+  const passed=Object.entries(data.snapshot.gates).filter(([id,gate])=>['P0','P1','P2','P3'].includes(id)&&gate.decision==='passed').length;
+  const active=data.roles.filter(role=>role.state==='running').length;
+  const completed=data.tasks.filter(task=>task.state==='completed').length;
+  const usage=runtimeUsageStats(data.calls);
+  return `<span class="summary-accepted" title="流程验收">验收 <strong>${passed}/${gates.length}</strong></span>`+
+    `<span title="CLI 已完成任务">CLI <strong>${completed}/${data.tasks.length}</strong></span>`+
+    `<span title="运行中角色">运行 <strong>${active}</strong></span>`+
+    `<span title="${usage.measured}/${usage.count} 次有可归因输出和用时">${runtimeRateLabel} <strong>${runtimeRateValue(usage.rate)}</strong></span><span>费用 <strong>未知</strong></span>`;
 }
 
-export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}) {
-  const state = roleLabels[role.state];
-  const tasks = role.tasks;
-  const details = expanded ? `<div class="node-inline runtime-node-detail">` +
-    `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,data.tasks)}</section>` +
-    `<section class="node-section section-instances"><h3 class="node-section-title">运行实例</h3><div>${esc(role.peer)} · ${esc(role.brief)}</div><code>${esc(data.agents.find(agent => agent.role_id === role.id)?.id)}</code></section>` +
-    `<section class="node-section section-usage"><h3 class="node-section-title">模型与令牌</h3>${runtimeCalls(role.calls)}</section></div>` : '';
-  const overview = showTasks && !expanded ? `<div class="overview-tasks">${tasks.map(task =>
-    `<button class="overview-task" data-jump-task="${esc(task.id)}"><span class="task-title">${esc(task.name)}</span>${taskStateMarkup(task)}</button>`).join('')}</div>` : '';
-  return `<article class="flow-node runtime-role state-${role.state} ${showTasks && !expanded ? 'tasks-visible' : ''} ${expanded ? 'expanded selected' : ''} ${related ? '' : 'unrelated'} ${matched ? '' : 'search-miss'}" ` +
-    `data-role-id="${esc(role.id)}" style="--role-accent:${color.accent};--role-line:${color.line}" aria-label="${esc(role.name)} 角色">` +
-    `<button class="node-trigger" data-open-role="${esc(role.id)}" aria-expanded="${expanded}" aria-label="${esc(role.name)} 角色详情">` +
-    `<div class="node-head"><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}">${state}</span></div>` +
-    `<div class="node-current" title="${esc(role.brief)}">${esc(role.task)} · ${esc(role.brief)}</div>` +
-    `<div class="node-current runtime-model">${esc(callLabel(role.calls[0]))}</div>` +
-    '<div class="node-metrics"><span class="metric-tps"><small>TPS</small><b>未知</b></span><span class="metric-cost"><small>Cost</small><b>未知</b></span>' +
-    `<span class="metric-progress"><small>CLI 完成</small><b>${tasks.filter(task => task.state === 'completed').length}/${tasks.length}</b></span></div></button>` +
-    (expanded ? '<button class="node-close" data-close-node aria-label="收起角色详情">×</button>' + details : overview) + '</article>';
+export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}){
+  const state=roleLabels[role.state];
+  const tasks=role.tasks;
+  const details=expanded?`<div class="node-inline runtime-node-detail">`+
+    `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,data.tasks)}</section>`+
+    `<section class="node-section section-instances"><h3 class="node-section-title">运行实例</h3><div>${esc(role.peer)} · ${esc(role.brief)}</div></section>`+
+    `<section class="node-section section-usage"><h3 class="node-section-title">模型与令牌</h3>${runtimeCalls(role.calls)}</section></div>`:'';
+  const overview=showTasks&&!expanded?`<div class="overview-tasks">${tasks.map(task=>
+    `<button class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>`).join('')}</div>`:'';
+  const latest=role.calls.find(call=>call.finished_at||callUsage(call));
+  const counted=callUsage(latest);
+  return `<article class="flow-node runtime-role state-${role.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${related?'':'unrelated'} ${matched?'':'search-miss'}" `+
+    `data-role-id="${esc(role.id)}" style="--role-accent:${color.accent};--role-line:${color.line}" aria-label="${esc(role.name)} 角色">`+
+    `<button class="node-trigger" data-open-role="${esc(role.id)}" aria-expanded="${expanded}" aria-label="${esc(role.name)} 角色详情">`+
+    `<div class="node-head"><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}">${state}</span></div>`+
+    `<div class="node-current" title="${esc(role.task+' · '+role.brief)}">${esc(role.task)}</div>`+
+    `<div class="node-current runtime-model">${esc(callLabel(role.calls[0]))}</div>`+
+    `<div class="runtime-card-usage"><span title="${rateBasis}">${runtimeRateLabel} <b>${runtimeRateValue(runtimeCallRate(latest))}</b></span>`+
+    `<span title="${esc(observationGap(latest)??'最近已结束调用')}">${esc(usageProvenanceLabel(latest))}</span>`+
+    (counted?`<div class="runtime-counts compact">${countsMarkup(counted.tokens,true)}</div>`:'')+
+    `</div></button>`+
+    (expanded?'<button class="node-close" data-close-node aria-label="收起角色详情">×</button>'+details:overview)+'</article>';
 }
 
-export function workflowStages(definition, snapshot) {
+function techFields(fields){
+  return `<dl class="runtime-tech-fields">${fields.filter(([,value])=>value).map(([label,value])=>
+    `<dt>${label}</dt><dd><code>${esc(value)}</code></dd>`).join('')}</dl>`;
+}
+
+export function runtimeTechnicalMarkup(kind, item, data){
+  if(kind==='task'){
+    const callback=callbackReceipt(item,data.tasks);
+    const calls=data.calls.filter(call=>call.task_id===runtimeTaskId(item));
+    return techFields([['任务 ID',runtimeTaskId(item)],['来源任务 ID',item.source_task_id],
+      ['回调接收任务 ID',callback&&runtimeTaskId(callback)],['被审查任务 ID',item.review_of_task_id],
+      ['结果制品 ID',item.artifact_ids.join('\n')],['调用回执',calls.map(call=>call.reference).join('\n')]]);
+  }
+  if(kind==='call'){
+    const usage=callUsage(item);
+    return techFields([['调用回执',item.reference],['基线回执',usage?.baseline_reference]])+
+      (item.usage.length?`<p>CLI 回执中的会话累计字段</p><div class="runtime-counts">${countsMarkup(item.usage.at(-1))}</div>`:'');
+  }
+  return techFields([['独立审查任务 ID',item.gate?.review_task_id],['证据引用',item.evidence.join('\n')]]);
+}
+export function workflowStages(definition, snapshot, tasks=describeTasks(snapshot?.tasks??[],definition)) {
   return definition.map(stage => {
     const gate = snapshot?.gates[stage.id] ?? null;
-    const tasks = snapshot?.tasks.filter(task => task.stage === stage.id) ?? [];
+    const stageTasks = tasks.filter(task => task.stage === stage.id);
     const invocations = snapshot?.invocations ?? [];
-    const taskIds = new Set(tasks.map(task => task.id));
+    const taskIds = new Set(stageTasks.map(runtimeTaskId));
     const evidence = [...new Set([
       ...(gate?.evidence ?? []),
-      ...tasks.flatMap(task => task.artifact_ids.map(id => `artifact:${id}`)),
+      ...stageTasks.flatMap(task => task.artifact_ids.map(id => `artifact:${id}`)),
       ...invocations.filter(call => taskIds.has(call.task_id)).map(call => call.reference),
     ])];
-    return {...stage,gate,status:stage.authorized ? (gate?.decision ?? 'unknown') : 'planned',tasks,evidence};
+    return {...stage,gate,status:stage.authorized ? (gate?.decision ?? 'unknown') : 'planned',tasks:stageTasks,evidence};
   });
 }
 
@@ -245,8 +407,9 @@ export function workflowDiagram(stages, selected, columns = 5) {
   const edges = stages.flatMap(stage => stage.depends.map(dep => {
     const from = points.get(dep), to = points.get(stage.id);
     const dx = to.x - from.x, dy = to.y - from.y;
-    const margin = Math.min(dx === 0 ? Infinity : 87 / Math.abs(dx),dy === 0 ? Infinity : 36 / Math.abs(dy));
-    return `<line data-workflow-edge="${esc(dep)}-${esc(stage.id)}" x1="${from.x + dx * margin}" y1="${from.y + dy * margin}" x2="${to.x - dx * margin}" y2="${to.y - dy * margin}" marker-end="url(#workflow-arrow)"/>`;
+    const stageRect=point=>({x:point.x-87,y:point.y-36,width:174,height:72});
+    const start=rectanglePort(stageRect(from),dx,dy),end=rectanglePort(stageRect(to),-dx,-dy);
+    return `<line data-workflow-edge="${esc(dep)}-${esc(stage.id)}" x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" marker-end="url(#workflow-arrow)"/>`;
   })).join('');
   const nodes = stages.map(stage => {
     const point = points.get(stage.id);
@@ -256,20 +419,20 @@ export function workflowDiagram(stages, selected, columns = 5) {
   }).join('');
   return `<div class="workflow-map" style="height:${height}px">` +
     `<svg role="img" aria-label="阶段依赖箭头" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">` +
-    '<defs><marker id="workflow-arrow" markerWidth="7" markerHeight="7" refX="7" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z"/></marker></defs>' +
+    `<defs>${edgeArrowMarker('workflow-arrow')}</defs>` +
     `${edges}</svg>${nodes}</div>`;
 }
 
-export function workflowDetail(stage, allTasks = []) {
-  if (!stage) return '';
-  const gate = stage.gate;
-  return `<div class="workflow-detail-head"><h3>${esc(stage.id)} ${esc(stage.name)}</h3><span>${esc(stage.phase)} · ${esc(gateLabels[stage.status])}</span></div>` +
-    `<div class="workflow-detail-grid"><section><h4>验收条件</h4><p>${esc(stage.criterion)}</p>` +
-    `<h4>前置阶段</h4><p>${stage.depends.length ? stage.depends.map(esc).join('、') : '无'}</p>` +
-    (gate?.at ? `<h4>验收决定</h4><p>${clock(gate.at)}</p>` : '') +
-    (gate?.review_task_id ? `<p>独立审查 <code>${esc(gate.review_task_id)}</code></p>` : '') +
-    `</section><section><h4>已分配的 CLI 任务</h4>${runtimeTaskList(stage.tasks,allTasks)}</section>` +
-    '<section><h4>证据引用</h4>' +
-    (stage.evidence.length ? `<ul class="runtime-items workflow-evidence">${stage.evidence.map(ref => `<li><code>${esc(ref)}</code></li>`).join('')}</ul>` : '<p class="runtime-none">暂无可显示的引用</p>') +
+export function workflowDetail(stage, allTasks=[]){
+  if(!stage)return '';
+  const gate=stage.gate;
+  const refs=stage.evidence.length;
+  return `<div class="workflow-detail-head"><h3>${esc(stage.id)} ${esc(stage.name)}</h3><span>${esc(stage.phase)} · ${esc(gateLabels[stage.status])}</span></div>`+
+    `<div class="workflow-detail-grid"><section><h4>验收条件</h4><p>${esc(stage.criterion)}</p>`+
+    `<h4>前置阶段</h4><p>${stage.depends.length?stage.depends.map(esc).join('、'):'无'}</p>`+
+    (gate?.at?`<h4>验收决定时间</h4><p>${clock(gate.at)}</p>`:'')+
+    `</section><section><h4>已分配的 CLI 任务</h4>${runtimeTaskList(stage.tasks,allTasks)}</section>`+
+    `<section><h4>证据</h4><p class="runtime-none">${refs?refs+' 项记录':'暂无可显示的引用'}</p>`+
+    (refs||gate?.review_task_id?`<button class="runtime-tech-button" data-tech-stage="${esc(stage.id)}">阶段技术详情</button>`:'')+
     '</section></div>';
 }

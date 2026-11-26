@@ -85,15 +85,28 @@ try{
     }
     assert.equal((await check(503,'unavailable','state_missing')).snapshot,null);
     const at=new Date().toISOString();
+    const legacyId='11111111-1111-4111-8111-111111111111';
+    const namedId='22222222-2222-4222-8222-222222222222';
+    const task={owner:'governor',stage:'P0',type:'coordination',state:'completed',created_at:at,updated_at:at,
+      source_peer:'operator',source_task_id:null,review_of_task_id:null,callback_peer:null,artifact_ids:[]};
+    const receipt='fixture invocation reference';
     const snapshot={
       at,source_id:'a2a:zy-windows-02:vasp-personal-initial',run_id:'vasp-personal-initial',protocol:'0.3.0',campaign_state:'active',
       machine:{id:'a2a:zy-windows-02',name:'zy-windows-02',os:'Windows Server 2022'},
-      agents:[{id:'governor',role:'coordination'}],tasks:[],invocations:[],
+      agents:[{id:'governor',role:'coordination'}],
+      tasks:[{...task,id:legacyId},{...task,id:namedId,title:'校验总流程',summary:'核对回调。'}],
+      invocations:[{peer:'governor',task_id:namedId,started_at:at,finished_at:at,
+        requested_model:'gpt-6.2-sol',requested_effort:'max',verified_model:null,verified_effort:null,
+        read_only_verified:false,reference:receipt,usage:[{input_tokens:40,output_tokens:10}],
+        attribution:{basis:'session_delta',tokens:{input_tokens:20,output_tokens:5},elapsed_ms:4000,baseline_reference:'fixture baseline reference'}}],
       gates:Object.fromEntries(Array.from({length:13},(_,i)=>[`P${i}`,{decision:'unknown',at:null,review_task_id:null,evidence:[]}])),
     };
     const state={schema:'vasp-dashboard-runtime-v1',status:'live',error:null,checked_at:at,snapshot};
     await publish(state);
     assert.deepEqual(await check(200,'live',null),state);
+    await publish({...state,snapshot:{...snapshot,tasks:[{...task,id:legacyId,title:'<fixture>',summary:'a'.repeat(201)},snapshot.tasks[1]]}});
+    assert.deepEqual(await check(200,'live',null),state);
+    await publish(state);
     const head=await fetch(endpoint,{method:'HEAD'});
     assert.equal(head.status,200);assert.equal(await head.text(),'');
     assert.equal((await fetch(endpoint,{method:'POST'})).status,405);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {scenario,fleetScenario,scopeSummary,roleHasIssue,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
-import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera} from './src/layout.mjs';
+import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera,wheelCamera,zoomCameraAt,roleEdgeRoute,edgeArrowMarker} from './src/layout.mjs';
 for(const mode of Object.keys(scenarioMeta))for(const checkpoint of [0,1,2]){
   const data=scenario(mode,checkpoint),rs=new Set(data.roles.map(r=>r.id)),as=new Set(data.agents.map(a=>a.id)),ts=new Set(data.tasks.map(t=>t.id));
   assert.equal(rs.size,data.roles.length);assert.equal(as.size,data.agents.length);assert.equal(ts.size,data.tasks.length);
@@ -121,3 +121,37 @@ assert(contrast('#735C39','#EEE7DD')>=4.5,'cost numbers need readable contrast')
 for(const [,accent] of colors)assert(contrast('#FCFAF6',accent)>=4.5,'filled role badges need readable light text');
 assert(contrast('#087269','#D9F2EC')>=4.5,'turquoise success labels need readable contrast');
 assert(contrast('#129B8E','#F4F1EB')>=3,'successful progress segments need clear contrast');
+
+// Direct wheel motion uses displayed values and viewport units.
+const initialCamera={x:120,y:-30,scale:.8},anchor={x:83,y:260,width:640,height:480};
+const wheel=(deltaX,deltaY,deltaMode=0,ctrlKey=false)=>wheelCamera(initialCamera,{deltaX,deltaY,deltaMode,ctrlKey},anchor);
+assert.deepEqual(wheel(7,-9),{x:113,y:-21,scale:.8});
+assert.deepEqual(wheel(1,-2,1),wheel(16,-32));
+assert.deepEqual(wheel(1,-1,2),wheel(640,-480));
+assert.strictEqual(wheel(0,0),initialCamera);
+assert.deepEqual(wheel(0,-1,1,true),wheel(0,-16,0,true));
+const pinched=wheel(0,-16,0,true);
+assert(pinched.scale>initialCamera.scale);
+for(const [axis,position] of [['x',anchor.x],['y',anchor.y]]){
+  assert(Math.abs((position-pinched[axis])/pinched.scale-(position-initialCamera[axis])/initialCamera.scale)<1e-9);
+}
+assert.equal(zoomCameraAt(initialCamera,1e3,anchor.x,anchor.y).scale,1.7);
+assert.equal(zoomCameraAt(initialCamera,1e-3,anchor.x,anchor.y).scale,.15);
+
+// Ports clear the measured rectangles and arrows point to the arrival boundary.
+const boxA={x:22,y:80,width:216,height:154},boxB={x:22,y:285,width:376,height:310};
+const machineA={x:0,y:40,width:480,height:700},machineB={x:608,y:40,width:320,height:700};
+const dispatch=roleEdgeRoute(boxA,boxB,machineA,machineA);
+assert.deepEqual(dispatch.start,{x:130,y:238});assert.deepEqual(dispatch.end,{x:210,y:281});
+const upward=roleEdgeRoute(boxB,boxA,machineA,machineA);
+assert.deepEqual(upward.start,dispatch.end);assert.deepEqual(upward.end,dispatch.start);
+const returned=roleEdgeRoute(boxB,boxA,machineA,machineA,{feedback:true});
+assert.deepEqual(returned.start,{x:402,y:440});assert.deepEqual(returned.end,{x:242,y:157});
+assert.match(returned.path,/Q458,157 .* L242,157$/);
+const boxC={...boxB,x:630,width:216};
+const cross1=roleEdgeRoute(boxA,boxC,machineA,machineB);
+const cross2=roleEdgeRoute(boxC,boxA,machineB,machineA,{bottom:790});
+assert.deepEqual(cross1.end,{x:626,y:440});assert.deepEqual(cross2.end,{x:242,y:157});
+assert.match(cross1.path,/ L626,440$/);assert.match(cross2.path,/ L242,157$/);
+assert.match(edgeArrowMarker('test'),/markerUnits="userSpaceOnUse" markerWidth="7".*refX="7" refY="3" orient="auto"/);
+console.log('PASS: wheel direction and units, pointer-anchor invariance, clamping, and measured role arrow ports.');

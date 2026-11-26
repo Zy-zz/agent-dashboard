@@ -49,3 +49,71 @@ export function blendLayout(from,to,progress){
   }
   return result;
 }
+
+export function zoomCameraAt(camera, factor, x, y){
+  const scale=Math.max(.15,Math.min(1.7,camera.scale*factor));
+  const ratio=scale/camera.scale;
+  return {x:x-(x-camera.x)*ratio,y:y-(y-camera.y)*ratio,scale};
+}
+
+export function wheelCamera(camera, event, {width,height,x,y}){
+  const {deltaMode,deltaX,deltaY,ctrlKey}=event;
+  const dx=deltaX*(deltaMode===1?16:deltaMode===2?width:1);
+  const dy=deltaY*(deltaMode===1?16:deltaMode===2?height:1);
+  if(ctrlKey) return dy ? zoomCameraAt(camera,Math.exp(-dy*.008),x,y) : camera;
+  return dx||dy ? {...camera,x:camera.x-dx,y:camera.y-dy} : camera;
+}
+
+export const edgeClearance=4;
+
+export function rectanglePort(rect, dx, dy, gap=edgeClearance){
+  const halfWidth=rect.width/2,halfHeight=rect.height/2;
+  const reach=Math.min((halfWidth+gap)/Math.abs(dx),(halfHeight+gap)/Math.abs(dy));
+  return {x:rect.x+halfWidth+reach*dx,y:rect.y+halfHeight+reach*dy};
+}
+
+export function edgeArrowMarker(id, cssClass=''){
+  return `<marker id="${id}" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="6" viewBox="0 0 7 6" refX="7" refY="3" orient="auto"><path class="${cssClass}" d="M0 0L7 3L0 6Z"/></marker>`;
+}
+
+function pointText(point){return `${point.x},${point.y}`;}
+
+function roundedRoute(points){
+  const route=points.filter((point,index)=>!index||point.x!==points[index-1].x||point.y!==points[index-1].y);
+  let path=`M${pointText(route[0])}`;
+  for(let i=1;i<route.length-1;i++){
+    const before=route[i-1],corner=route[i],after=route[i+1];
+    const approach=Math.hypot(corner.x-before.x,corner.y-before.y),leave=Math.hypot(after.x-corner.x,after.y-corner.y);
+    const radius=Math.min(12,approach/2,leave/2);
+    const trim=(toward,length)=>({x:corner.x+(toward.x-corner.x)*radius/length,y:corner.y+(toward.y-corner.y)*radius/length});
+    path+=` L${pointText(trim(before,approach))} Q${pointText(corner)} ${pointText(trim(after,leave))}`;
+  }
+  return `${path} L${pointText(route.at(-1))}`;
+}
+
+export function roleEdgeRoute(from,to,fromMachine,toMachine,{between=false,feedback=false,bottom=null}={}){
+  if(fromMachine.x!==toMachine.x){
+    const dir=Math.sign(toMachine.x-fromMachine.x);
+    const start=rectanglePort(from,dir,0),end=rectanglePort(to,-dir,0);
+    const exit=dir>0?fromMachine.x+fromMachine.width+26:fromMachine.x-26;
+    const entry=dir>0?toMachine.x-26:toMachine.x+toMachine.width+26;
+    const lane=(exit+entry)/2;
+    if(bottom!==null){
+      const path=roundedRoute([start,{x:exit,y:start.y},{x:exit,y:bottom},{x:entry,y:bottom},{x:entry,y:end.y},end]);
+      return {path,start,end,label:{x:lane,y:bottom}};
+    }
+    const path=roundedRoute([start,{x:lane,y:start.y},{x:lane,y:end.y},end]);
+    return {path,start,end,label:{x:lane,y:(start.y+end.y)/2-12}};
+  }
+  if(between||feedback){
+    const start=rectanglePort(from,1,0),end=rectanglePort(to,1,0);
+    const lane=fromMachine.x+fromMachine.width-(feedback?22:42);
+    const path=roundedRoute([start,{x:lane,y:start.y},{x:lane,y:end.y},end]);
+    return {path,start,end,label:{x:lane,y:(start.y+end.y)/2+(feedback?14:-14)}};
+  }
+  const dir=to.y>from.y?1:-1;
+  const start=rectanglePort(from,0,dir),end=rectanglePort(to,0,-dir);
+  const middle=(start.y+end.y)/2;
+  const path=`M${pointText(start)} C${start.x},${middle} ${end.x},${middle} ${pointText(end)}`;
+  return {path,start,end,label:{x:(start.x+end.x)/2+35,y:middle}};
+}

@@ -1,0 +1,82 @@
+--- a/a2a_runtime.py
++++ b/a2a_runtime.py
+@@ -11,6 +11,7 @@
+ import os
+ from pathlib import Path
+ import queue
++import re
+ import secrets
+ import signal
+ import subprocess
+@@ -26,6 +27,29 @@
+ TERMINAL = {"completed", "failed", "canceled", "rejected"}
+ STAGES = ["P9", "P10", "P11", "P12", "P13"]
+ HERE = Path(__file__).resolve().parent
++
++
++DISPLAY_LIMITS = {"title": 72, "summary": 200}
++DISPLAY_CHARS = re.compile(r"[A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]+")
++DISPLAY_PRIVATE = re.compile(
++    r"\b(?:token|secret|password|cookie|bearer|authorization|credential|api[ -]?key|"
++    r"private[ -]?key)\b|[A-Za-z0-9-]{24,}|密码|密钥|凭据|口令", re.IGNORECASE
++)
++
++
++def dashboard_metadata(fields):
++    labels = {}
++    for key, limit in DISPLAY_LIMITS.items():
++        if key not in fields:
++            continue
++        value = fields[key]
++        if not isinstance(value, str) or not 0 < len(value) <= limit:
++            raise RpcError(-32602, f"Dashboard {key} must be safe single-line text up to {limit} characters")
++        value = value.strip(" ")
++        if not DISPLAY_CHARS.fullmatch(value) or DISPLAY_PRIVATE.search(value):
++            raise RpcError(-32602, f"Dashboard {key} must be safe single-line text up to {limit} characters")
++        labels[key] = value
++    return labels
+
+
+ def now():
+@@ -353,6 +377,11 @@
+             mode = control.get("mode", "task")
+             if mode not in ("task", "note", "notification"):
+                 raise RpcError(-32602, "Unsupported application message mode")
++            labels = dashboard_metadata(control)
++            if labels:
++                if mode != "task" or msg.get("taskId") or control.get("gate_decision"):
++                    raise RpcError(-32602, "Dashboard title and summary are for new tasks")
++                control.update(labels)
+             if control.get("gate_decision"):
+                 if peer["id"] != "governor":
+                     raise RpcError(-32004, "Gate decisions belong to governor endpoint")
+@@ -387,7 +416,7 @@
+             task_id, context_id = str(uuid.uuid4()), msg.get("contextId") or str(uuid.uuid4())
+             msg["taskId"], msg["contextId"] = task_id, context_id
+             task = {"kind": "task", "id": task_id, "contextId": context_id, "history": [copy.deepcopy(msg)],
+-                    "artifacts": [], "metadata": {"owner": peer["id"], "source_peer": source, "source_task_id": source_task,
++                    "artifacts": [], "metadata": {**labels, "owner": peer["id"], "source_peer": source, "source_task_id": source_task,
+                         "stage": stage, "task_type": control.get("task_type", "implementation"),
+                         "review_of_task_id": control.get("review_of_task_id"), "created_at": now(),
+                         "callback_peer": source if control.get("notify_on_completion", True) and source != "operator" and mode != "notification" else None,
+@@ -689,7 +718,11 @@
+      "inputSchema": {"type": "object", "properties": {
+         "peer": {"type": "string"}, "text": {"type": "string"}, "stage": {"type": "string", "enum": STAGES},
+         "task_type": {"type": "string", "enum": ["implementation", "validation", "review", "coordination"]},
+-        "review_of_task_id": {"type": "string"}, "notify_on_completion": {"type": "boolean"}},
++        "review_of_task_id": {"type": "string"}, "notify_on_completion": {"type": "boolean"},
++        "title": {"type": "string", "minLength": 1, "maxLength": DISPLAY_LIMITS["title"],
++                  "description": "Optional public dashboard title, safe single-line text."},
++        "summary": {"type": "string", "minLength": 1, "maxLength": DISPLAY_LIMITS["summary"],
++                    "description": "Optional public dashboard summary, safe single-line text."}},
+         "required": ["peer", "text"], "additionalProperties": False}},
+     {"name": "get_task", "description": "Poll a task from the owning peer through A2A tasks/get.",
+      "inputSchema": {"type": "object", "properties": {"peer": {"type": "string"}, "task_id": {"type": "string"},
+@@ -722,5 +755,7 @@
+     for key in ("stage", "task_type", "review_of_task_id", "notify_on_completion", "gate_decision"):
+         if key in args:
+             control[key] = args[key]
++    if name == "send_task":
++        control.update(dashboard_metadata(args))
+     msg = message(args["text"], task_id=args.get("task_id"), metadata={"runtime": control})
+     return rpc(cfg, self_id, args["peer"], "message/send", {"message": msg, "configuration": {"blocking": False}}, task_id)

@@ -102,6 +102,68 @@ class CollectorCheck(unittest.TestCase):
         self.assertIsNone(receipt["verified_model"])
         self.assertEqual(receipt["requested_model"], "gpt-6.2-sol")
 
+
+    def test_optional_task_labels(self):
+        source = synthetic_snapshot()
+        meta = source["tasks"][0]["metadata"]
+        self.assertNotIn("title", collector.project(source, WORKFLOW)["tasks"][0])
+        meta.update(title=" 稳定总流程 ", summary="核对 P0 回调。")
+        task = collector.project(source, WORKFLOW)["tasks"][0]
+        self.assertEqual((task["title"], task["summary"]), ("稳定总流程", "核对 P0 回调。"))
+        for bad in ("<x>", "line\nbreak", "private key example", r"C:\fixture.txt", "a" * 73, []):
+            meta["title"] = bad
+            self.assertNotIn("title", collector.project(source, WORKFLOW)["tasks"][0])
+
+    def test_call_attribution_and_resume(self):
+        source = synthetic_snapshot()
+        thread = "44444444-4444-4444-8444-444444444444"
+        first = {
+            **source["invocations"][0], "thread_id": thread, "resumed_session_id": None,
+            "started_at": "2026-11-26T09:00:00Z", "finished_at": "2026-11-26T09:00:10Z",
+            "terminal_event": "turn.completed", "exit_code": 0,
+            "usage": [{"input_tokens": 14, "cached_input_tokens": 4, "output_tokens": 3}],
+        }
+        second = {
+            **first, "resumed_session_id": thread,
+            "path": first["path"].replace("\\1\\", "\\2\\"),
+            "started_at": "2026-11-26T09:01:00Z", "finished_at": "2026-11-26T09:01:04Z",
+            "usage": [{"input_tokens": 15, "output_tokens": 3},
+                      {"input_tokens": 34, "cached_input_tokens": 12, "output_tokens": 7, "reasoning_output_tokens": 2}],
+        }
+        source["invocations"] = [second, first, dict(second)]
+        calls = collector.project(source, WORKFLOW)["invocations"]
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["attribution"]["basis"], "new_session")
+        self.assertEqual(calls[1]["attribution"], {
+            "basis": "session_delta", "tokens": {"input_tokens": 20, "cached_input_tokens": 8, "output_tokens": 4},
+            "elapsed_ms": 4000, "baseline_reference": RECEIPT,
+        })
+        self.assertNotIn(thread, json.dumps(calls))
+
+        source["invocations"] = [first, {**second, "finished_at": None}]
+        missing_time = collector.project(source, WORKFLOW)["invocations"][1]
+        self.assertEqual(missing_time["attribution"]["tokens"]["output_tokens"], 4)
+        self.assertIsNone(missing_time["attribution"]["elapsed_ms"])
+
+        source["tasks"][0]["metadata"]["runs"] = [first["path"].rsplit("\\", 1)[0],
+                                                  second["path"].replace("\\2\\", "\\3\\").rsplit("\\", 1)[0]]
+        source["invocations"] = [first, second]
+        self.assertNotIn("attribution", collector.project(source, WORKFLOW)["invocations"][-1])
+        source["tasks"][0]["metadata"]["runs"] = []
+
+        invalid_baselines = [
+            [{k: v for k, v in first.items() if k != "resumed_session_id"}],
+            [second],
+            [{**first, "terminal_event": "turn.failed"}, second],
+            [{**first, "finished_at": "2026-11-26T09:01:01Z"}, second],
+            [first, {**second, "usage": [{"input_tokens": 13, "output_tokens": 7}]}],
+            [first, {**second, "usage": [{"input_tokens": 0, "output_tokens": 0}]}],
+            [first, second, {**second, "usage": [{"input_tokens": 99, "output_tokens": 9}]}],
+        ]
+        for rows in invalid_baselines:
+            source["invocations"] = rows
+            self.assertNotIn("attribution", collector.project(source, WORKFLOW)["invocations"][-1])
+
     def test_source_identity_and_workflow(self):
         source = synthetic_snapshot()
         source["backend"] = "mock-protocol-only"

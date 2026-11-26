@@ -86,6 +86,10 @@ struct Task {
     stage: Option<String>,
     #[serde(rename = "type")]
     task_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
     state: String,
     created_at: Option<String>,
     updated_at: Option<String>,
@@ -127,6 +131,33 @@ struct Invocation {
     read_only_verified: bool,
     reference: String,
     usage: Vec<Usage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attribution: Option<Attribution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage_gap: Option<UsageGap>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum UsageGap {
+    NoUsage,
+    Unattributed,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum UsageBasis {
+    NewSession,
+    SessionDelta,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Attribution {
+    basis: UsageBasis,
+    tokens: Usage,
+    elapsed_ms: Option<u64>,
+    baseline_reference: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -151,6 +182,23 @@ fn open_state(path: &Path) -> io::Result<File> {
     File::open(path)
 }
 
+fn safe_task_text(value: &str, limit: usize) -> bool {
+    const PUNCTUATION: &str = " .,+!?-—，。！？、；：（）「」《》·";
+    let allowed = |c: char| {
+        c.is_ascii_alphanumeric() || ('\u{3400}'..='\u{9fff}').contains(&c) || PUNCTUATION.contains(c)
+    };
+    if value.trim_matches(' ').is_empty() || value.chars().count() > limit || !value.chars().all(allowed) {
+        return false;
+    }
+    let lower = value.to_ascii_lowercase();
+    let private_words = ["token", "secret", "password", "cookie", "bearer", "authorization", "credential"];
+    !lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| private_words.contains(&word))
+        && !["api key", "api-key", "private key", "private-key", "密码", "密钥", "凭据", "口令"]
+            .iter()
+            .any(|&part| lower.contains(part))
+        && !value.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|part| part.len() >= 24)
+}
+
 fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
     let file = open_state(path)?;
     let modified = file.metadata()?.modified()?;
@@ -159,7 +207,7 @@ fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
     if bytes.len() as u64 > MAX_STATE {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "state exceeds size limit"));
     }
-    let state: State = serde_json::from_slice(&bytes)?;
+    let mut state: State = serde_json::from_slice(&bytes)?;
     let valid_gates = state.snapshot.as_ref().map_or(true, |snapshot| {
         snapshot.gates.len() == 13
             && (0..13).all(|stage| snapshot.gates.contains_key(&format!("P{stage}")))
@@ -169,6 +217,12 @@ fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
         || (matches!(state.status, Health::Live | Health::Stale) && state.snapshot.is_none())
     {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid runtime state"));
+    }
+    if let Some(snapshot) = &mut state.snapshot {
+        for task in &mut snapshot.tasks {
+            task.title = task.title.take().filter(|value| safe_task_text(value, 72));
+            task.summary = task.summary.take().filter(|value| safe_task_text(value, 200));
+        }
     }
     Ok((state, modified))
 }

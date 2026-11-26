@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
   callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
-  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,
+  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeChartSeries,
 } from './src/runtime.mjs';
 
 const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -21,13 +21,14 @@ const snapshot = {
   agents:[{id:'governor',role:'coordination'},{id:'worker-03',role:'dashboard-implementation'}],
   tasks:[
     {id:worker,stage:'P0',type:'implementation',state:'completed',owner:'worker-03',source_peer:'governor',
-      callback_peer:'governor',created_at:at,updated_at:at,artifact_ids:[artifact]},
+      callback_peer:'governor',created_at:at,updated_at:at,artifact_ids:[artifact],title:'验证实时看板',summary:'核对调用和工作流。'},
     {id:callback,stage:null,type:'callback',state:'working',owner:'governor',source_peer:'worker-03',
       source_task_id:worker,updated_at:at,artifact_ids:[]},
   ],
   gates,invocations:[{peer:'worker-03',task_id:worker,reference:receipt,started_at:at,
     requested_model:'gpt-6.2-sol',requested_effort:'max',verified_model:'gpt-6.2-sol',verified_effort:'max',
-    usage:[{input_tokens:14,output_tokens:3,cached_input_tokens:0}]}],
+    finished_at:at,usage:[{input_tokens:14,output_tokens:3,cached_input_tokens:0}],
+    attribution:{basis:'new_session',tokens:{input_tokens:14,output_tokens:3,cached_input_tokens:0,reasoning_output_tokens:2},elapsed_ms:3000,baseline_reference:null}}],
 };
 const state = {schema:runtimeSchema,status:'live',error:null,checked_at:at,snapshot};
 const live = runtimeObservation(state,null,now);
@@ -52,12 +53,12 @@ assert.equal((await fetchRuntime(async()=>new Response('offline',{status:404}),s
 assert.equal((await fetchRuntime(async()=>new Response('<html>'),snapshot,now)).status,'failed');
 assert.equal((await fetchRuntime(async()=>{throw new Error('fixture');},snapshot,now)).status,'unavailable');
 
-const fleet = runtimeFleet(snapshot);
+const fleet = runtimeFleet(snapshot,definition);
 assert.deepEqual(fleet.roles.map(role=>role.peer),['governor','worker-03']);
-assert.deepEqual(fleet.edges.map(edge=>edge.kind),['delegates','message']);
+assert.deepEqual(fleet.edges.map(edge=>edge.kind).sort(),['delegates','message']);
 assert.equal(runtimeFleet(null).roles.length,0);
 assert.equal(runtimeFleet(null).calls.length,0);
-assert.match(runtimeSummaryMarkup(fleet), /验收 <strong>0\/13<\/strong>.*CLI <strong>1\/2<\/strong>.*TPS <strong>未知<\/strong>.*Cost <strong>未知/);
+assert.match(runtimeSummaryMarkup(fleet), /验收 <strong>0\/13<\/strong>.*CLI <strong>1\/2<\/strong>.*调用平均 TPS（含工具\/等待） <strong>1\.0<\/strong>.*费用 <strong>未知/);
 const second = structuredClone(snapshot);
 second.source_id=second.source_id.replace('02','03');
 second.machine.id=second.machine.id.replace('02','03');
@@ -65,11 +66,42 @@ second.machine.name=second.machine.name.replace('02','03');
 const anotherFleet = runtimeFleet(second);
 assert.notEqual(anotherFleet.machines[0].id,fleet.machines[0].id);
 assert.notEqual(anotherFleet.tasks[0].id,fleet.tasks[0].id);
-assert.match(callbackSummary(snapshot.tasks[0],snapshot.tasks),/接收任务 22222222.*运行中/);
+assert.match(callbackSummary(fleet.tasks.find(task=>task.owner==='worker-03'),fleet.tasks),/接收「验证实时看板」的回调.*运行中/);
 assert.match(callbackSummary(snapshot.tasks[0],[]),/送达状态未知/);
 assert.match(callbackSummary({...snapshot.tasks[0],state:'submitted'},[]),/等待任务结束/);
 const markup = runtimeRoleMarkup(fleet.roles[1],fleet,{expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
-assert.match(markup,/worker-03.*gpt-6\.2-sol · max · 已验证.*输入 14 · 输出 3 · 缓存读取 0/);
+assert.match(markup,/worker-03.*gpt-6\.2-sol · max · 已验证.*调用平均 TPS（含工具\/等待） <b>1\.0<\/b>/);
+assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
+assert.match(markup,/CLI 回执 · 新会话用量/);
+for(const value of [worker,callback,artifact,receipt])assert.ok(!markup.includes(value));
+const named = fleet.tasks.find(task=>task.owner==='worker-03');
+assert.match(markup,/验证实时看板.*核对调用和工作流/);
+const tech=runtimeTechnicalMarkup('task',named,fleet).replaceAll('&amp;','&');
+for(const value of [worker,callback,artifact,receipt])assert.ok(tech.includes(value));
+
+const legacy = structuredClone(snapshot);
+legacy.tasks[0].id='3676cd87-639b-4dcb-9bf7-fe58b7e2d77c';
+legacy.tasks[0].title='<fixture>';
+legacy.tasks[1].source_task_id=legacy.tasks[0].id;
+assert.equal(runtimeFleet(legacy,definition).tasks[0].name,'接入 Windows 实时看板');
+assert.equal(runtimeFleet(legacy,definition).tasks[1].name,'接收「接入 Windows 实时看板」的回调');
+const anonymous=structuredClone(snapshot);
+delete anonymous.tasks[0].title;
+assert.equal(runtimeFleet(anonymous,definition).tasks[0].name,'实施运行环境与看板接入');
+
+const firstCall=snapshot.invocations[0];
+const missingTiming={...firstCall,reference:receipt+'-missing-time',attribution:{...firstCall.attribution,elapsed_ms:null}};
+const cumulativeOnly={...firstCall,reference:receipt+'-cumulative',attribution:null,usage_gap:'unattributed'};
+const partial={...firstCall,reference:receipt+'-partial',attribution:{basis:'session_delta',tokens:{input_tokens:9},elapsed_ms:2000}};
+assert.equal(runtimeCallRate(missingTiming),null);
+assert.equal(runtimeCallRate(cumulativeOnly),null);
+const samples=[firstCall,firstCall,missingTiming,cumulativeOnly,partial];
+const stats=runtimeUsageStats(samples);
+assert.deepEqual([stats.count,stats.measured,stats.rate],[4,1,1]);
+assert.deepEqual(stats.counts.input_tokens,{count:3,total:37});
+assert.deepEqual(stats.counts.cached_input_tokens,{count:2,total:0});
+assert.deepEqual(stats.counts.output_tokens,{count:2,total:6});
+assert.deepEqual(runtimeChartSeries(samples,null,now).map(point=>point.rate),[1,null,null,null]);
 assert.doesNotMatch(markup,/\$0\.00|模拟数据|已验收/);
 
 assert.equal(definition.length,13);
@@ -88,22 +120,27 @@ for (const columns of [5,3]) {
     assert.ok(graph.includes(`data-workflow-edge="${dep}-${stage.id}"`));
   }
   assert.doesNotMatch(graph,/<details|<summary/);
+  assert.match(graph,/markerUnits="userSpaceOnUse" markerWidth="7".*refX="7" refY="3"/);
+  assert.match(graph,/data-workflow-edge="P0-P1" x1="191" y1="48" x2="209" y2="48"/);
 }
-const details = workflowDetail(stages[0],snapshot.tasks);
-assert.match(details,/验收条件.*前置阶段.*已分配的 CLI 任务.*CLI 已完成.*证据引用/);
+const details = workflowDetail(stages[0],fleet.tasks);
+assert.match(details,/验收条件.*前置阶段.*已分配的 CLI 任务.*验证实时看板.*CLI 已完成.*证据/);
 assert.match(workflowDetail(stages[12]),/P12 Windows 自用交付.*计划中.*前置阶段.*P11/);
 assert.doesNotMatch(details,/<details|<summary/);
+for(const value of [worker,callback,artifact,receipt])assert.ok(!details.includes(value));
 for (const decision of ['passed','failed']) {
   const accepted = {...snapshot,gates:{...gates,P0:{decision,at,review_task_id:callback,evidence:[receipt]}}};
   const [stage] = workflowStages(definition,accepted);
   assert.equal(stage.status,decision);
-  assert.match(workflowDetail(stage),/独立审查.*22222222/);
+  assert.match(workflowDetail(stage),/阶段技术详情/);
+  assert.ok(!workflowDetail(stage).includes(callback));
+  assert.ok(runtimeTechnicalMarkup('stage',stage,fleet).includes(callback));
 }
 const html = read('./src/index.html');
 assert.match(html, /id="open-workflow"[^>]*>总流程<\/button>/);
 assert.match(html, /<dialog id="workflow-dialog"/);
 assert.equal((html.match(/id="workflow-detail"/g) ?? []).length,1);
-console.log('PASS: runtime HTTP response handling, unknown metrics, callback evidence, gate authority, namespaced IDs, and 13-node workflow state and markup.');
+console.log('PASS: runtime HTTP response handling, partial usage and rate gaps, readable tasks, opt-in IDs, callbacks, gate authority and 13-node workflow.');
 
 if (process.argv[2]) {
   const actual = JSON.parse(readFileSync(resolve(process.argv[2]), 'utf8'));
@@ -114,7 +151,12 @@ if (process.argv[2]) {
   assert.deepEqual(real.agents.map(peer=>peer.id),['governor','worker-01','worker-02','worker-03','worker-04']);
   assert.ok(real.invocations.some(call=>call.peer==='governor' && call.verified_model==='gpt-6.2-sol' && call.verified_effort==='max' && call.read_only_verified));
   assert.equal(workflowStages(definition,real).length,13);
-  const realFleet = runtimeFleet(real);
-  assert.match(runtimeSummaryMarkup(realFleet), /TPS <strong>未知<\/strong>.*Cost <strong>未知/);
+  const realFleet = runtimeFleet(real,definition);
+  const measured = realFleet.calls.filter(call=>runtimeCallRate(call)!==null);
+  assert.ok(measured.some(call=>call.attribution.basis==='session_delta'));
+  assert.match(runtimeSummaryMarkup(realFleet), /调用平均 TPS（含工具\/等待） <strong>[\d.]+<\/strong>.*费用 <strong>未知/);
+  assert.ok(realFleet.tasks.some(task=>task.name==='接入 Windows 实时看板'));
+  const verified=measured.find(call=>call.peer==='governor'&&call.attribution.basis==='session_delta');
+  console.log(`Observed one resumed governor call: ${verified.attribution.tokens.output_tokens} attributable output tokens / ${verified.attribution.elapsed_ms} ms = ${runtimeCallRate(verified).toFixed(3)} invocation-average tok/s. Rates available for ${measured.length}/${realFleet.calls.length} receipts.`);
   console.log(`PASS: real ${real.source_id} at ${real.at}, ${real.agents.length} agents, ${real.tasks.length} tasks, ${real.invocations.length} receipts; P0 gate ${real.gates.P0.decision}.`);
 }

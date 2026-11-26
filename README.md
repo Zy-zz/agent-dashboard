@@ -56,10 +56,94 @@ curl -sS http://127.0.0.1:8767/api/runtime | python3 -c 'import json,sys; d=json
 
 - `GET /api/runtime` 在显式指定 `--runtime-state FILE` 后启用，并只读取启动参数指定的采集文件。实时模式限定为回环地址。运行时响应禁止缓存。
 - `vasp-dashboard-runtime-v1` 包含源和采集时间、带命名空间的机器与运行、角色标识、任务摘要、验收决定以及调用回执中的模型与令牌计数。采集器核对流程定义和授权范围。P4–P12 为计划中。
-- 证据区展示制品 ID、标准调用回执路径以及允许的阶段证据引用。文本输出、消息内容、访问配置和凭据由 Windows 运行时保管。证据引用以纯文本显示。
+- 证据区显示引用数量，任务、调用和阶段技术详情提供制品 ID、回执路径与允许的证据引用。文本输出、消息内容、访问配置和凭据由 Windows 运行时保管。
 - 模型与推理力度根据调用回执标注为已请求或已验证。回调接收任务关联原任务 ID。仅有目标时展示目标和观测状态。
-- CLI 提交、执行、完成和验收决定分别显示。验收状态来自 Governor 的阶段 gate。运行时提供令牌计数，TPS 与美元费用显示为未知。
+- CLI 提交、执行、完成和验收决定分别显示。验收状态来自 Governor 的阶段 gate。
 
+## 调用用量与手势验证
+
+实时面板展示已归因的输入、缓存读取、输出和推理令牌。缓存读取属于输入，推理属于输出。费用保持未知。Windows 目前使用 Codex CLI 0.172.0，`turn.completed.usage` 取会话累计字段。采集器按调用回执路径去重，仅使用最后一条累计样本。明确的新会话使用该次回执用量。恢复会话要求同一角色、线程、模型及推理力度，以及同一个角色紧邻且已结束的可比回执。已有会话的用量用相邻累计差值逐字段计算。计数回退、缺少基线、无法确认归属或存在已知缺失回执时保留空值。CLI 版本或用量导出语义变更后应重新核对口径。[Codex 0.172.0 JSONL 导出实现](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L110-L119)
+
+「调用平均 TPS（含工具/等待）」为可归因输出令牌除以同一次 CLI 调用起止耗时。时间图按回执时间标出单次调用，汇总只用有可归因输出和计时的回执，空心标记表示计量缺口。缺失字段的子总额显示覆盖次数。角色卡展示最近已结束调用的计数和口径。任务时间按浏览器本地时区格式化，原 UTC 时间保留于时间标签。
+
+Mac 验证使用锁定构建和 `npm run check`。如果已克隆，可先快进同一分支。
+
+```sh
+dashboard_bundle="$HOME/Downloads/dashboard-review.bundle"
+dashboard_checkout="$HOME/agent-dashboard-p0"
+git -C "$dashboard_checkout" bundle verify "$dashboard_bundle"
+git -C "$dashboard_checkout" switch p0-runtime-dashboard
+git -C "$dashboard_checkout" fetch "$dashboard_bundle" refs/heads/p0-runtime-dashboard
+git -C "$dashboard_checkout" merge --ff-only FETCH_HEAD
+cd "$dashboard_checkout"
+npm run check
+```
+
+在正常缩放和展开角色时检查委派、回调和阶段依赖箭头。在画布上试双指平移并在指针处捏合，检查内部滚动、搜索与图层控件，以及加减和适应画布。支持发送带 `ctrlKey` 的 `wheel` 捏合事件的 WebKit 与 Chromium 使用同一个事件处理。检查总流程 P0 → P12 → P0 矩形、写有活动与回调任务名的详情、默认隐藏的标识以及打开技术详情后的可见性。打开「用量」检查每调用速率与缺口。[WebKit 捏合事件说明](https://webkit.org/blog/11736/release-notes-for-safari-technology-preview-127/)
+
+## 可选 A2A 任务标题与摘要
+
+现有 Windows 生产者可以直接供新版看板使用。历史任务按阶段、角色、任务类型与来源关系命名。新任务的 `title` 和 `summary` 需要在 Windows 激活独立补丁，浏览器以纯文本显示。字段仅限新任务，可分别省略。标题最多 72 字符，摘要最多 200 字符。采用单行中文或基于拉丁字母的简短文本，路径、网址、控制字符、凭据名称与长标识应留在技术资料中。来源和回调通过所属任务关联。A2A 旧客户端可继续只发送已有参数。
+
+操作员可用仓库中的独立检查对照现行文件。该检查在看板检出目录的临时副本上做双向补丁验证，模拟桥接与生产者接收。
+
+```powershell
+$dashboardPython = 'C:\Users\Administrator\vasp-control\tools\python\python.exe'
+$dashboardRuntimeBundle = 'C:\Users\Administrator\vasp-control\bundle'
+$dashboardRuntimeSource = Join-Path $dashboardRuntimeBundle 'a2a_runtime.py'
+$dashboardMetadataPatch = 'C:\Users\Administrator\agent-dashboard\patches\a2a-runtime-dashboard-metadata.patch'
+& $dashboardPython -B 'C:\Users\Administrator\agent-dashboard\patches\a2a-runtime-dashboard-metadata-check.py' --source $dashboardRuntimeSource
+if ($LASTEXITCODE -ne 0) { throw 'Metadata check failed' }
+$dashboardSourceHash = 'C06158F000E3DD03398AB4F1389CCEE8477D53ED5B17B84A2E0271EFDB9F2910'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $dashboardRuntimeSource).Hash -ne $dashboardSourceHash) { throw 'Runtime source differs from the reviewed base' }
+git -C $dashboardRuntimeBundle -c core.autocrlf=false apply --check -- $dashboardMetadataPatch
+if ($LASTEXITCODE -ne 0) { throw 'Patch applicability check failed' }
+```
+
+激活或回滚由 Windows 操作员在维护窗口执行。先暂停派单并等当前任务结束。可在现有运行时终端用 Ctrl+C 正常关闭。如果服务由后台启动器运行，以下停止命令先核对 Windows2 实时进程身份与任务状态，再清理该已退出进程遗留的专用锁。
+
+```powershell
+$dashboardRuntimeState = Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:47820/runtime/snapshot'
+$dashboardActive = @($dashboardRuntimeState.tasks | Where-Object { $_.status.state -notin @('completed','failed','canceled','rejected') })
+if ($dashboardActive.Count) { throw 'Drain active A2A work before continuing' }
+$dashboardRuntimePid = [int]$dashboardRuntimeState.pid
+$dashboardRuntimeProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $dashboardRuntimePid"
+if ($dashboardRuntimeProcess.ExecutablePath -ne $dashboardPython -or
+    -not $dashboardRuntimeProcess.CommandLine.Contains($dashboardRuntimeSource) -or
+    -not $dashboardRuntimeProcess.CommandLine.Contains('C:\Users\Administrator\.codex\a2a-stacks\vasp-personal.yaml')) {
+  throw 'Runtime process identity differs'
+}
+Stop-Process -Id $dashboardRuntimePid -ErrorAction Stop
+if (Get-Process -Id $dashboardRuntimePid -ErrorAction SilentlyContinue) {
+  Wait-Process -Id $dashboardRuntimePid -Timeout 10 -ErrorAction Stop
+}
+$dashboardRuntimeLock = 'C:\Users\Administrator\a2a-stacks\vasp-personal\runtime.lock'
+if (Test-Path -LiteralPath $dashboardRuntimeLock -PathType Leaf) {
+  if ((Get-Content -LiteralPath $dashboardRuntimeLock -Raw).Trim() -ne [string]$dashboardRuntimePid) { throw 'Runtime lock owner differs' }
+  Remove-Item -LiteralPath $dashboardRuntimeLock -ErrorAction Stop
+}
+```
+
+退出后应用补丁，再通过现有启动器重启。
+
+```powershell
+git -C $dashboardRuntimeBundle -c core.autocrlf=false apply -- $dashboardMetadataPatch
+if ($LASTEXITCODE -ne 0) { throw 'Metadata patch failed' }
+Start-Process -FilePath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList @('-NoProfile','-File','C:\Users\Administrator\vasp-control\run-runtime.ps1') -WindowStyle Hidden
+```
+
+启动后检查 `http://127.0.0.1:47820/health` 至 `http://127.0.0.1:47824/health`，确认既有运行态和 gate。新开的 MCP 桥接进程可在 `tools/list` 中看到 `send_task` 的 `title` 与 `summary`。旧任务保留历史命名，已在内存中的旧桥接会话下次启动时加载新 schema。
+
+回滚时先执行相同的排空与停止步骤，再逆向应用补丁并校验原文件哈希，随后使用同一启动器。
+
+```powershell
+git -C $dashboardRuntimeBundle -c core.autocrlf=false apply --reverse --check -- $dashboardMetadataPatch
+if ($LASTEXITCODE -ne 0) { throw 'Rollback check failed' }
+git -C $dashboardRuntimeBundle -c core.autocrlf=false apply --reverse -- $dashboardMetadataPatch
+if ($LASTEXITCODE -ne 0) { throw 'Rollback failed' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $dashboardRuntimeSource).Hash -ne $dashboardSourceHash) { throw 'Rollback source hash differs' }
+Start-Process -FilePath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList @('-NoProfile','-File','C:\Users\Administrator\vasp-control\run-runtime.ps1') -WindowStyle Hidden
+```
 ## 静态示例与开发检查
 
 默认命令继续提供静态示例。页面、样式和示例资源在编译时内嵌，运行可执行文件所需的服务端依赖只有本机文件。
@@ -84,4 +168,4 @@ node runtime-check.mjs
 python3 -B runtime_collector_check.py -v
 ```
 
-Windows 运行了 Node 语法和状态检查、Python 采集器测试和本地真实快照验证。Mac 的 Rust 构建、HTTP 测试和浏览器验证待操作员提供证据。`verification.json` 记录既有示例的验证。
+`verification.json` 记录既有示例的验证。维护版本的 Mac 锁定构建、浏览器、触控板和箭头验收由操作员执行。

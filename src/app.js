@@ -1,6 +1,6 @@
 import {fleetScenario,scopeSummary,roleHasIssue,summary,throughput,evidence,metricSeries} from './model.mjs';
-import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout} from './layout.mjs';
-import {fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail} from './runtime.mjs';
+import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout,zoomCameraAt,wheelCamera,edgeArrowMarker,roleEdgeRoute} from './layout.mjs';
+import {fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeRateLabel,runtimeRateValue,runtimeChartSeries,runtimePointLabel,runtimeUsageReadout} from './runtime.mjs';
 
 const $=id=>document.getElementById(id);
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -21,6 +21,7 @@ const iconPaths={machine:'<rect x="3" y="3" width="18" height="13" rx="2"/><path
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]||''}</svg>`;
 const palette={lead:{accent:'#886024',line:'#C6AA78'},research:{accent:'#5D6772',line:'#B5BFC9'},build:{accent:'#35529B',line:'#8EADF1'},test:{accent:'#2E756D',line:'#7BC5B8'},verify:{accent:'#685B86',line:'#B9ADD8'},deliver:{accent:'#785574',line:'#C6A4C4'}};
 let searchOpen=false,metricsOpen=!liveMode,chartSelection=null;
+let liveSeries=[],liveChartPin=null;
 let timeSeries=liveMode?[]:metricSeries(data),chartPosition=null,chartDrag=null,chartDragFrame=null;
 
 const openTasks=new Set(),openEvidence=new Set();
@@ -117,7 +118,10 @@ function performLayout(){
   }
   const nodes=[...document.querySelectorAll('.flow-node')],sizes={};
   nodes.forEach(n=>{n.style.width='';n.style.height='';});
-  nodes.forEach(n=>{sizes[n.dataset.roleId]={width:n.offsetWidth,height:n.offsetHeight};});
+  nodes.forEach(n=>{
+    const {width,height}=n.getBoundingClientRect();
+    sizes[n.dataset.roleId]={width:width/camera.scale,height:height/camera.scale};
+  });
   if(data.roles.some(r=>!sizes[r.id]))return;
   const next=layoutFleet(data,sizes,showTasks?24:36),wasReady=!!graph;
   let nextCamera=camera;
@@ -155,39 +159,23 @@ function animateLayout(next){
 }
 function drawEdges(){
   if(!graph)return;const layers=new Set([...document.querySelectorAll('[data-layer]:checked')].map(x=>x.dataset.layer));
-  if(!$('edges').querySelector('defs'))$('edges').innerHTML='<title>机器与角色协作关系</title><desc>实线从属、虚线通信、点线任务依赖；跨机关系带机器标记。</desc><defs><marker id="end" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6" fill="context-stroke"/></marker></defs>';
+  if(!$('edges').querySelector('defs'))$('edges').innerHTML=`<title>机器与角色协作关系</title><desc>实线从属、虚线通信、点线任务依赖；跨机关系带机器标记。</desc><defs>${edgeArrowMarker('coordination-arrow','edge-arrow')}</defs>`;
   const visible=new Set();
   data.edges.forEach((e,index)=>{
     if(!layers.has(e.kind))return;const a=graph.positions[e.from],b=graph.positions[e.to];if(!a||!b)return;
     const fromRole=data.roles.find(r=>r.id===e.from),toRole=data.roles.find(r=>r.id===e.to),cross=fromRole.machine_id!==toRole.machine_id;
     const am=graph.machines[fromRole.machine_id],bm=graph.machines[toRole.machine_id];
-    let x1,y1,x2,y2,path,lx,ly;
-    if(cross){
-      const right=bm.x>am.x;
-      x1=right?a.x+a.width:a.x;y1=a.y+a.height/2;x2=right?b.x:b.x+b.width;y2=b.y+b.height/2;
-      const fromLane=right?am.x+am.width+26:am.x-26,toLane=right?bm.x-26:bm.x+bm.width+26;
-      const adjacent=Math.abs(data.machines.findIndex(m=>m.id===fromRole.machine_id)-data.machines.findIndex(m=>m.id===toRole.machine_id))===1;
-      if(adjacent){
-        const lane=(fromLane+toLane)/2;
-        path=`M${x1},${y1} C${lane},${y1} ${lane},${y2} ${x2},${y2}`;
-        lx=lane;ly=(y1+y2)/2-12;
-      }else{
-        const laneY=Math.max(...Object.values(graph.machines).map(m=>m.y+m.height))+32+(e.feedback?34:0);
-        path=`M${x1},${y1} H${fromLane} V${laneY-12} Q${fromLane},${laneY} ${fromLane+(right?12:-12)},${laneY} H${toLane-(right?12:-12)} Q${toLane},${laneY} ${toLane},${laneY-12} V${y2} H${x2}`;
-        lx=(fromLane+toLane)/2;ly=laneY;
-      }
-    }else{
-      const down=b.y>a.y,between=data.roles.some(r=>r.machine_id===fromRole.machine_id&&r.id!==e.from&&r.id!==e.to&&graph.positions[r.id].y>Math.min(a.y,b.y)&&graph.positions[r.id].y<Math.max(a.y,b.y));
-      if(between||e.feedback){x1=a.x+a.width;y1=a.y+a.height/2;x2=b.x+b.width;y2=b.y+b.height/2;const lane=am.x+am.width-24;path=`M${x1},${y1} C${lane},${y1} ${lane},${y2} ${x2},${y2}`;lx=lane-6;ly=(y1+y2)/2;}
-      else{x1=a.x+a.width/2;y1=down?a.y+a.height:a.y;x2=b.x+b.width/2;y2=down?b.y:b.y+b.height;path=`M${x1},${y1} C${x1},${(y1+y2)/2} ${x2},${(y1+y2)/2} ${x2},${y2}`;lx=(x1+x2)/2+35;ly=(y1+y2)/2;}
-    }
+    const between=!cross&&data.roles.some(r=>r.machine_id===fromRole.machine_id&&r.id!==e.from&&r.id!==e.to&&graph.positions[r.id].y>Math.min(a.y,b.y)&&graph.positions[r.id].y<Math.max(a.y,b.y));
+    const far=cross&&Math.abs(data.machines.findIndex(m=>m.id===fromRole.machine_id)-data.machines.findIndex(m=>m.id===toRole.machine_id))>1;
+    const bottom=far?Math.max(...Object.values(graph.machines).map(m=>m.y+m.height))+32+(e.feedback?34:0):null;
+    const {path,label:{x:lx,y:ly}}=roleEdgeRoute(a,b,am,bm,{between,feedback:e.feedback,bottom});
     const line=e.planned?'#A59E8A':e.feedback?'#C6AA78':cross?'#9BAFB8':e.kind==='message'?'#ADB9C5':e.kind==='dependency'?'#B4A9BE':'#B7AEA2';
     const related=selected&&(e.from===selected||e.to===selected),dim=(selected&&!related)||(query&&(!matches(e.from)||!matches(e.to)));
     const cls=`${e.kind==='message'?'communication':e.kind==='dependency'?'dependency':''} ${e.feedback?'feedback':''} ${cross?'cross-machine':''} ${e.planned?'planned':''} ${related?'related':''} ${dim?'dim':''}`;
     visible.add(String(index));
     let mark=$('edges').querySelector(`[data-edge-path="${index}"]`);
-    if(!mark){mark=document.createElementNS('http://www.w3.org/2000/svg','path');mark.dataset.edgePath=index;mark.setAttribute('marker-end','url(#end)');$('edges').append(mark);}
-    mark.setAttribute('class','edge-path '+cls);mark.setAttribute('d',path);mark.style.stroke=line;mark.setAttribute('marker-end','url(#end)');
+    if(!mark){mark=document.createElementNS('http://www.w3.org/2000/svg','path');mark.dataset.edgePath=index;mark.setAttribute('marker-end','url(#coordination-arrow)');$('edges').append(mark);}
+    mark.setAttribute('class','edge-path '+cls);mark.setAttribute('d',path);mark.style.stroke=line;
     const label=e.kind==='dependency'?e.label:e.planned?'待移交':e.kind==='delegates'?(liveMode?e.label:'委派'):e.label.replace('提交 · ','提交 ').replace('测试 · ','测试 ').replace('返工 · ','返工 ');
     let badge=$('edge-labels').querySelector(`[data-edge="${index}"]`);
     if(!badge){badge=document.createElement('button');badge.dataset.edge=index;$('edge-labels').append(badge);}
@@ -204,8 +192,13 @@ function applyCamera(){
   $('world').style.transform=`translate(${camera.x}px,${camera.y}px) scale(${camera.scale})`;
   $('zoom-value').textContent=Math.round(camera.scale*100)+'%';$('edge-lens').hidden=true;
 }
+function cancelCameraMotion(){
+  if(cameraFrame!==null)cancelAnimationFrame(cameraFrame);
+  cameraFrame=null;cameraTarget=null;
+  $('world').dataset.cameraAnimating='false';
+}
 function moveCamera(target,duration=200){
-  if(cameraFrame){cancelAnimationFrame(cameraFrame);cameraFrame=null;}
+  cancelCameraMotion();
   const from={...camera};cameraTarget={...target};
   if(!duration||reduceMotion.matches||['x','y','scale'].every(k=>Math.abs(from[k]-target[k])<.001)){
     camera={...target};cameraTarget=null;$('world').dataset.cameraAnimating='false';applyCamera();return;
@@ -245,7 +238,7 @@ function revealedCamera(id,layout=graph){
   return next;
 }
 function revealRole(id){moveCamera(revealedCamera(id),200);}
-function zoom(factor,duration=180){const v=$('viewport'),base=cameraTarget||camera,cx=v.clientWidth/2,cy=v.clientHeight/2,newScale=Math.max(.15,Math.min(1.7,base.scale*factor)),ratio=newScale/base.scale;moveCamera({x:cx-(cx-base.x)*ratio,y:cy-(cy-base.y)*ratio,scale:newScale},duration);}
+function zoom(factor){const v=$('viewport');moveCamera(zoomCameraAt(cameraTarget||camera,factor,v.clientWidth/2,v.clientHeight/2),180);}
 function openRole(id,taskId=null,toggle=false){
   if(!data.roles.some(r=>r.id===id))return;
   if(selected===id&&!taskId&&toggle){closeRole();return;}
@@ -259,7 +252,7 @@ function showEdge(index){
   const lens=$('edge-lens'),r=label.getBoundingClientRect(),v=$('viewport').getBoundingClientRect();
   const names={delegates:'实例从属 / 委派',message:e.handoff?'控制权移交':'消息通信',dependency:'任务依赖的角色级投影'};
   const explanation=e.kind==='delegates'?'实例委派关系。':e.kind==='dependency'?'关联任务的前置依赖。':e.planned?'这条关系尚未发生：等待前置验收后移交，不计为已执行通信。':'角色间的通信摘要。';
-  lens.innerHTML=`<button class="node-close" data-close-edge aria-label="关闭关系详情">×</button><div class="edge-kind">${h(names[e.kind])}</div><h2>${h(roleName(e.from))} → ${h(roleName(e.to))}</h2><p>${h(e.label)}</p><p>${explanation}</p><p>${h(roleMachine(e.from).name)} / ${h(roleCluster(e.from).name)} → ${h(roleMachine(e.to).name)} / ${h(roleCluster(e.to).name)}</p><button class="inline-action" data-open-role="${e.to}">展开${h(roleName(e.to))}节点</button>${e.kind==='dependency'?`<button class="inline-action" data-jump-task="${e.label.split(' → ').at(-1)}">展开依赖任务</button>`:''}`;
+  lens.innerHTML=`<button class="node-close" data-close-edge aria-label="关闭关系详情">×</button><div class="edge-kind">${h(names[e.kind])}</div><h2>${h(roleName(e.from))} → ${h(roleName(e.to))}</h2><p>${h(e.label)}${e.taskName?' · '+h(e.taskName):''}</p><p>${explanation}</p><p>${h(roleMachine(e.from).name)} / ${h(roleCluster(e.from).name)} → ${h(roleMachine(e.to).name)} / ${h(roleCluster(e.to).name)}</p><button class="inline-action" data-open-role="${e.to}">展开${h(roleName(e.to))}节点</button>${e.kind==='dependency'?`<button class="inline-action" data-jump-task="${e.label.split(' → ').at(-1)}">展开依赖任务</button>`:''}`;
   lens.hidden=false;lens.style.left=Math.max(16,Math.min(v.width-lens.offsetWidth-16,r.left-v.left+r.width/2-lens.offsetWidth/2))+'px';lens.style.top=Math.max(104,Math.min(v.height-lens.offsetHeight-48,r.top-v.top+24))+'px';
 }
 const nodeObserver=new ResizeObserver(()=>{if(!layoutAnimation)scheduleLayout();});
@@ -267,6 +260,7 @@ document.addEventListener('click',event=>{
   const taskSummary=event.target.closest('.task-row > summary');
   if(taskSummary){event.preventDefault();const row=taskSummary.parentElement;row.open=!row.open;row.open?openTasks.add(row.dataset.taskId):openTasks.delete(row.dataset.taskId);if(row.open&&!reduceMotion.matches)row.querySelector('.task-body').animate([{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'translateY(0)'}],{duration:160,easing:'ease-out'});scheduleLayout();return;}
   const b=event.target.closest('button');if(!b)return;
+  if(liveMode&&openRuntimeTechnical(b))return;
   if(b.dataset.focusMachine)focusMachine(b.dataset.focusMachine);
   if(b.dataset.openRole)openRole(b.dataset.openRole,null,b.classList.contains('node-trigger'));
   if(b.hasAttribute('data-close-node'))closeRole();
@@ -277,8 +271,8 @@ document.addEventListener('click',event=>{
   if(b.dataset.evidence){const id=b.dataset.evidence;openEvidence.has(id)?openEvidence.delete(id):openEvidence.add(id);pending='reveal';renderNodes();}
   if(b.id==='toggle-search')toggleSearch();
   if(b.id==='toggle-metrics'||b.id==='chart-close')toggleMetrics();
-  if(b.id==='chart-reset'){chartSelection=null;updateChartReadout();}
-  if(b.dataset.chartPoint!==undefined){chartSelection=Number(b.dataset.chartPoint);updateChartReadout(chartSelection);}
+  if(b.id==='chart-reset'){chartSelection=null;liveChartPin=null;updateChartReadout();}
+  if(b.dataset.chartPoint!==undefined){chartSelection=Number(b.dataset.chartPoint);if(liveMode)liveChartPin=liveSeries[chartSelection]?.call.reference??null;updateChartReadout(chartSelection);}
   if(b.id==='fit-view')fitView();if(b.id==='zoom-in')zoom(1.15);if(b.id==='zoom-out')zoom(1/1.15);
   if(b.id==='toggle-tasks'){showTasks=!showTasks;pending=selected?'reveal':'fit';render();}
 });
@@ -287,12 +281,20 @@ document.addEventListener('submit',event=>{const form=event.target;if(!form.matc
 $('search').addEventListener('input',e=>{query=e.target.value.trim().toLowerCase();updateSearch();drawEdges();});
 $('search').addEventListener('keydown',e=>{if(e.key==='Enter'){const r=data.roles.find(r=>matches(r.id));if(r)openRole(r.id);}});
 document.querySelectorAll('[data-layer]').forEach(el=>el.addEventListener('change',drawEdges));
-document.addEventListener('keydown',event=>{if($('workflow-dialog').open)return;if(event.key==='Escape'){if(!$('edge-lens').hidden)$('edge-lens').hidden=true;else if(searchOpen){toggleSearch(false);}else if(selected)closeRole();return;}if(event.target.matches('input,textarea,select,[contenteditable=true]'))return;if(event.key==='/'){event.preventDefault();toggleSearch(true);}if(event.key.toLowerCase()==='f'){event.preventDefault();fitView();}});
+document.addEventListener('keydown',event=>{if($('workflow-dialog').open||$('runtime-technical-dialog').open)return;if(event.key==='Escape'){if(!$('edge-lens').hidden)$('edge-lens').hidden=true;else if(searchOpen){toggleSearch(false);}else if(selected)closeRole();return;}if(event.target.matches('input,textarea,select,[contenteditable=true]'))return;if(event.key==='/'){event.preventDefault();toggleSearch(true);}if(event.key.toLowerCase()==='f'){event.preventDefault();fitView();}});
 const viewport=$('viewport');
 // Keep keyboard navigation inside the transformed canvas, rather than native scroll.
 viewport.addEventListener('focusin',e=>{const node=e.target.closest('.node-trigger');if(node&&graph&&!rendering&&!layoutFrame&&!layoutAnimation)revealRole(node.dataset.openRole);});
-viewport.addEventListener('wheel',event=>{if(event.ctrlKey||event.metaKey){event.preventDefault();zoom(Math.exp(-event.deltaY*.008),110);return;}if(event.target.closest('.node-inline'))return;event.preventDefault();const base=cameraTarget||camera,unit=event.deltaMode===1?16:event.deltaMode===2?viewport.clientHeight:1;moveCamera({...base,x:base.x-event.deltaX*unit,y:base.y-event.deltaY*unit},110);},{passive:false});
-viewport.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button,input,select,a,summary,.flow-node,.edge-lens,.canvas-top,.canvas-search'))return;if(cameraFrame){cancelAnimationFrame(cameraFrame);cameraFrame=null;}cameraTarget=null;drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:camera.x,cy:camera.y,moved:false};viewport.setPointerCapture(e.pointerId);});
+viewport.addEventListener('wheel',event=>{
+  if(!graph||drag||event.defaultPrevented||!event.cancelable||event.target.closest('.node-inline,.edge-lens,.canvas-top,.canvas-search,.zoom-controls,input,select,textarea,a,summary,[contenteditable=true]'))return;
+  const rect=viewport.getBoundingClientRect();
+  const next=wheelCamera(camera,event,{width:viewport.clientWidth,height:viewport.clientHeight,x:event.clientX-rect.left,y:event.clientY-rect.top});
+  if(next===camera)return;
+  event.preventDefault();
+  cancelCameraMotion();pending=null;
+  camera=next;applyCamera();
+},{passive:false});
+viewport.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button,input,select,a,summary,.flow-node,.edge-lens,.canvas-top,.canvas-search'))return;cancelCameraMotion();pending=null;drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:camera.x,cy:camera.y,moved:false};viewport.setPointerCapture(e.pointerId);});
 viewport.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;if(drag.moved){viewport.classList.add('dragging');camera.x=drag.cx+dx;camera.y=drag.cy+dy;if(!cameraFrame)cameraFrame=requestAnimationFrame(()=>{cameraFrame=null;applyCamera();});}});
 function endDrag(){if(!drag)return;ignoreClick=drag.moved;drag=null;viewport.classList.remove('dragging');setTimeout(()=>{ignoreClick=false;},0);}
 viewport.addEventListener('pointerup',endDrag);viewport.addEventListener('pointercancel',endDrag);
@@ -309,8 +311,47 @@ function toggleMetrics(){
   $('toggle-metrics').setAttribute('aria-pressed',metricsOpen);$('toggle-metrics').setAttribute('aria-label',label);$('toggle-metrics').title=label;
   if(metricsOpen){positionChart();renderChart();}
 }
+function bindChartPoints(){
+  document.querySelectorAll('[data-chart-point]').forEach(button=>{
+    const read=()=>updateChartReadout(Number(button.dataset.chartPoint));
+    const reset=()=>updateChartReadout();
+    button.addEventListener('pointerenter',read);button.addEventListener('focus',read);
+    button.addEventListener('pointerleave',reset);button.addEventListener('blur',reset);
+  });
+}
+function updateRuntimeChartReadout(index){
+  const point=index===null?null:liveSeries[index];
+  const readout=runtimeUsageReadout(point?[point.call]:liveSeries.map(sample=>sample.call));
+  $('chart-tps').textContent=readout.rate;
+  $('chart-tps').closest('.chart-key').title=readout.coverage+'；合计输出 ÷ 对应调用总耗时';
+  $('chart-time').textContent=point?runtimePointLabel(point):readout.coverage;
+  $('runtime-chart-readout').innerHTML=`<div class="runtime-counts">${readout.counts}</div><div class="runtime-chart-note">${point?h(runtimePointLabel(point)):'按回执时间绘制，各点为单次调用。空心标记表示缺少可归因输出或用时。'}</div>`;
+  $('chart-reset').hidden=chartSelection===null;
+  document.querySelectorAll('[data-chart-point]').forEach(button=>button.setAttribute('aria-pressed',Number(button.dataset.chartPoint)===chartSelection));
+}
+function renderRuntimeChart(){
+  const range=$('chart-range').value;
+  liveSeries=runtimeChartSeries(data.calls,range==='all'?null:Number(range));
+  const pin=liveSeries.findIndex(point=>point.call.reference===liveChartPin);
+  chartSelection=pin<0?null:pin;
+  const host=$('time-chart');
+  if(!liveSeries.length){host.textContent='暂无区间调用回执';updateRuntimeChartReadout(null);return;}
+  const width=Math.max(140,host.clientWidth), left=40, right=width-20;
+  const first=Date.parse(liveSeries[0].at), last=Date.parse(liveSeries.at(-1).at);
+  const max=Math.max(1,...liveSeries.map(point=>point.rate??0));
+  const x=point=>first===last?(left+right)/2:left+(right-left)*(Date.parse(point.at)-first)/(last-first);
+  const y=rate=>rate===null?109:93-rate/max*75;
+  const tick=time=>new Date(time).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const marks=liveSeries.map(point=>`<circle cx="${x(point)}" cy="${y(point.rate)}" r="3.5" class="${point.rate===null?'runtime-chart-gap':'runtime-chart-point'}"><title>${h(runtimePointLabel(point))}</title></circle>`).join('');
+  const hits=liveSeries.map((point,i)=>`<button class="chart-hit" data-chart-point="${i}" style="left:${Math.max(0,x(point)-9)}px;width:18px" aria-pressed="${i===chartSelection}" aria-label="${h(runtimePointLabel(point))}" title="${h(runtimePointLabel(point))}"></button>`).join('');
+  host.innerHTML=`<svg viewBox="0 0 ${width} 140" role="img" aria-label="按回执时间绘制的${runtimeRateLabel}"><title>${runtimeRateLabel}</title>`+
+    `<line x1="${left}" x2="${right}" y1="18" y2="18" class="chart-grid"/><text x="34" y="22" text-anchor="end" class="chart-axis">${runtimeRateValue(max)}</text>`+
+    `<line x1="${left}" x2="${right}" y1="93" y2="93" class="chart-grid"/><text x="34" y="97" text-anchor="end" class="chart-axis">0</text>${marks}`+
+    `<text x="${left}" y="130" class="chart-axis">${h(tick(first))}</text>${last!==first?`<text x="${right}" y="130" text-anchor="end" class="chart-axis">${h(tick(last))}</text>`:''}</svg>${hits}`;
+  bindChartPoints();updateRuntimeChartReadout(chartSelection);
+}
 function updateChartReadout(index=chartSelection){
-  if(liveMode)return;
+  if(liveMode){updateRuntimeChartReadout(index);return;}
   const point=index===null?null:timeSeries[index],samples=timeSeries.filter(b=>b.tps!==null);
   const tps=point?point.tps:samples.length?samples.reduce((n,b)=>n+b.tokens,0)/(samples.length*60):null;
   const unpriced=point?point.unpriced:timeSeries.reduce((n,b)=>n+b.unpriced,0),cost=point?point.knownCost:timeSeries.reduce((n,b)=>n+b.knownCost,0);
@@ -326,7 +367,9 @@ function updateChartReadout(index=chartSelection){
 }
 function chartX(index){const width=$('time-chart').clientWidth;return timeSeries.length===1?(width+28)/2:50+index*(width-72)/(timeSeries.length-1);}
 function renderChart(){
-  if(!metricsOpen||!timeSeries.length)return;
+  if(!metricsOpen)return;
+  if(liveMode){renderRuntimeChart();return;}
+  if(!timeSeries.length)return;
   const width=$('time-chart').clientWidth,start=50,end=width-22,step=timeSeries.length===1?44:(end-start)/(timeSeries.length-1),maxCost=Math.ceil(Math.max(2,...timeSeries.map(b=>b.knownCost)));
   const maxTps=Math.max(80,...timeSeries.map(b=>b.tps??0)),y=b=>48-b.tps/maxTps*34;
   let svg=`<svg viewBox="0 0 ${width} 140" role="img" aria-label="${timeSeries[0].time} 至 ${timeSeries.at(-1).time}，TPS 与每分钟已计价费用，共用时间轴；无 TPS 记录的时段留空"><title>TPS 与费用时间图</title><defs><linearGradient id="tps-fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8EADF1" stop-opacity=".22"/><stop offset="1" stop-color="#8EADF1" stop-opacity="0"/></linearGradient></defs>`;
@@ -340,7 +383,7 @@ function renderChart(){
   svg+='</svg>';
   const hits=timeSeries.map((b,i)=>{const x=chartX(i),left=i===0?start-step/2:x-step/2,right=i===timeSeries.length-1?Math.min(width,x+step/2):x+step/2;return `<button class="chart-hit" style="left:${Math.max(0,left)}px;width:${right-Math.max(0,left)}px" data-chart-point="${i}" aria-label="${b.time}，TPS ${b.tps===null?'未采集':(b.partial?'至少 ':'')+b.tps.toFixed(1)}，已计价 ${money(b.knownCost)} 每分钟${b.unpriced?'，另有 '+b.unpriced+' 条未计价':''}" aria-pressed="${i===chartSelection}" title="${b.time} · TPS ${b.tps===null?'未采集':(b.partial?'≥':'')+b.tps.toFixed(1)} · ${b.unpriced?'费用未计价':money(b.knownCost)+'/min'}"></button>`;}).join('');
   $('time-chart').innerHTML=svg+hits+'<div id="chart-cursor" class="chart-cursor" hidden></div>';
-  document.querySelectorAll('[data-chart-point]').forEach(b=>{b.addEventListener('pointerenter',()=>updateChartReadout(Number(b.dataset.chartPoint)));b.addEventListener('focus',()=>updateChartReadout(Number(b.dataset.chartPoint)));b.addEventListener('pointerleave',()=>updateChartReadout());b.addEventListener('blur',()=>updateChartReadout());});
+  bindChartPoints();
   updateChartReadout();
 }
 function positionChart(position=chartPosition){
@@ -354,9 +397,11 @@ function saveChartPosition(){try{localStorage.setItem('agent-dashboard-chart-pos
 try{const saved=JSON.parse(localStorage.getItem('agent-dashboard-chart-position'));if(Number.isFinite(saved?.x)&&Number.isFinite(saved?.y))chartPosition=saved;}catch{}
 const from=$('chart-from'),to=$('chart-to');
 if(liveMode){
-  $('metrics-dock').hidden=true;$('chart-range').hidden=true;$('time-chart').hidden=true;
-  $('chart-tps').textContent='未知';$('chart-cost').textContent='未知';
-  $('chart-cost-unit').textContent='USD';$('chart-time').hidden=true;
+  $('metrics-dock').hidden=true;$('metrics-dock').classList.add('runtime-live-chart');
+  $('metrics-dock').setAttribute('aria-label','调用用量与平均速率');$('metrics-dock').querySelector('h2').textContent='调用用量与平均速率';
+  $('runtime-chart-readout').hidden=false;$('chart-tps-label').textContent=runtimeRateLabel;
+  $('chart-cost').textContent='未知';$('chart-cost-unit').textContent='USD';
+  $('chart-range').innerHTML='<option value="15">最近 15 分钟</option><option value="60">最近 1 小时</option><option value="all" selected>全程</option>';
   $('toggle-metrics').setAttribute('aria-pressed','false');
   $('toggle-metrics').setAttribute('aria-label','显示用量');$('toggle-metrics').title='显示用量';
 }else{
@@ -365,7 +410,7 @@ if(liveMode){
   from.value=timeSeries[0].time;to.value=timeSeries.at(-1).time;
 }
 function changeChartRange(){
-  if(liveMode)return;
+  if(liveMode){chartSelection=null;liveChartPin=null;renderChart();positionChart();return;}
   const range=$('chart-range').value,custom=range==='custom';$('chart-custom').hidden=!custom;
   from.setCustomValidity('');to.setCustomValidity('');
   if(custom){
@@ -390,16 +435,37 @@ document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.datase
 new ResizeObserver(renderChart).observe($('time-chart'));
 
 const workflowDialog=$('workflow-dialog'),workflowGraph=$('workflow-graph'),workflowPane=$('workflow-detail');
+const technicalDialog=$('runtime-technical-dialog');
+let technicalTrigger=null;
+function openRuntimeTechnical(trigger){
+  const keys=[['task',trigger.dataset.techTask],['call',trigger.dataset.techCall],['stage',trigger.dataset.techStage]];
+  const entry=keys.find(([,value])=>value!==undefined);
+  if(!entry)return false;
+  const [kind,key]=entry;
+  const item=kind==='task'?data.tasks.find(task=>task.uiIndex===Number(key)):kind==='call'?data.calls.find(call=>call.uiIndex===Number(key)):
+    workflowStages(workflowDefinition,observation.snapshot,data.tasks).find(stage=>stage.id===key);
+  if(!item)return false;
+  technicalTrigger=trigger;
+  $('runtime-technical-title').textContent=item.name??'调用技术详情';
+  $('runtime-technical-content').innerHTML=runtimeTechnicalMarkup(kind,item,data);
+  technicalDialog.showModal();
+  return true;
+}
+technicalDialog.addEventListener('close',()=>{
+  $('runtime-technical-content').replaceChildren();
+  const focus=technicalTrigger?.isConnected?technicalTrigger:document.querySelector('#workflow-graph [aria-pressed=true]');
+  focus?.focus({preventScroll:true});technicalTrigger=null;
+});
 function renderWorkflow(){
   $('workflow-source').innerHTML=runtimeStatusMarkup(observation);
-  const stages=workflowStages(workflowDefinition,observation.snapshot);
+  const stages=workflowStages(workflowDefinition,observation.snapshot,liveMode?data.tasks:[]);
   const graphMarkup=workflowDiagram(stages,workflowSelection,workflowCompact.matches?3:5);
   if(graphMarkup!==workflowGraphMarkup){
     const focusStage=document.activeElement?.dataset.workflowStage;
     workflowGraph.innerHTML=graphMarkup;workflowGraphMarkup=graphMarkup;
     if(focusStage)workflowGraph.querySelector(`[data-workflow-stage="${focusStage}"]`)?.focus({preventScroll:true});
   }
-  const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),observation.snapshot?.tasks);
+  const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),liveMode?data.tasks:[]);
   if(detailMarkup!==workflowDetailMarkup){workflowPane.innerHTML=detailMarkup;workflowDetailMarkup=detailMarkup;}
 }
 $('open-workflow').addEventListener('click',()=>{
@@ -428,7 +494,7 @@ async function refreshRuntime(){
   const key=snapshot?JSON.stringify({...snapshot,at:null}):null;
   if(key!==fleetKey){
     if(snapshot?.source_id!==data.sourceId){selected=null;pending='fit';savedCamera=null;}
-    data=runtimeFleet(snapshot);fleetKey=key;render();
+    data=runtimeFleet(snapshot,workflowDefinition);fleetKey=key;render();
   }
   updateRuntime();setTimeout(refreshRuntime,5000);
 }

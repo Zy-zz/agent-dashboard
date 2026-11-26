@@ -27,6 +27,14 @@ USAGE = (
     "input_tokens", "cached_input_tokens", "cache_write_input_tokens",
     "output_tokens", "reasoning_output_tokens",
 )
+
+DISPLAY_LIMITS = {"title": 72, "summary": 200}
+DISPLAY_CHARS = re.compile(r"[A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]+")
+DISPLAY_PRIVATE = re.compile(
+    r"\b(?:token|secret|password|cookie|bearer|authorization|credential|api[ -]?key|"
+    r"private[ -]?key)\b|[A-Za-z0-9-]{24,}|密码|密钥|凭据|口令", re.IGNORECASE
+)
+
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 PEER = r"governor|worker-[0-9]{2}"
 RECEIPT = (
@@ -96,6 +104,16 @@ def acknowledge_gate(raw):
     }
 
 
+
+def display_text(value, limit):
+    if not isinstance(value, str) or not 0 < len(value) <= limit:
+        return None
+    label = value.strip(" ")
+    if not DISPLAY_CHARS.fullmatch(label) or DISPLAY_PRIVATE.search(label):
+        return None
+    return label
+
+
 def task_summary(raw):
     meta = object_fields(raw.get("metadata"))
     status = object_fields(raw.get("status"))
@@ -103,7 +121,10 @@ def task_summary(raw):
     first = object_fields(history[0]) if history else {}
     mode = object_fields(object_fields(first.get("metadata")).get("runtime")).get("mode")
     artifacts = (match(object_fields(item).get("artifactId"), UUID) for item in entries(raw.get("artifacts")))
+    labels = {key: text for key, limit in DISPLAY_LIMITS.items()
+              if (text := display_text(meta.get(key), limit)) is not None}
     return {
+        **labels,
         "id": match(raw.get("id"), UUID),
         "owner": match(meta.get("owner"), PEER),
         "stage": choice(meta.get("stage"), STAGES),
@@ -134,13 +155,10 @@ def invocation_summary(raw):
     proof = object_fields(raw.get("proof"))
     context = object_fields(proof.get("turn_context"))
     verified = proof.get("verified_model_effort") is True
-    usage = []
-    for event in entries(raw.get("usage")):
-        event = object_fields(event)
-        known = {key: event[key] for key in USAGE
-                 if type(event.get(key)) is int and 0 <= event[key] <= 2**53 - 1}
-        if known:
-            usage.append(known)
+    samples = entries(raw.get("usage"))
+    event = object_fields(samples[-1]) if samples else {}
+    known = {key: event[key] for key in USAGE
+             if type(event.get(key)) is int and 0 <= event[key] <= 2**53 - 1}
     return {
         "peer": peer,
         "task_id": task,
@@ -152,7 +170,110 @@ def invocation_summary(raw):
         "verified_effort": choice(context.get("effort") or context.get("model_reasoning_effort"), efforts) if verified else None,
         "read_only_verified": proof.get("verified_read_only") is True,
         "reference": path,
-        "usage": usage,
+        "usage": [known] if known else [],
+    }
+
+
+
+def invocation_attribution(receipts, task_owners, declared):
+    """Use one copy per verified receipt path and the previous call of that peer as a baseline."""
+    by_path = {}
+    conflicts = set()
+    for raw in map(object_fields, receipts):
+        call = invocation_summary(raw)
+        if not call or task_owners.get(call["task_id"]) != call["peer"]:
+            continue
+        key = call["reference"]
+        session = match(raw.get("thread_id"), UUID)
+        resumed = match(raw.get("resumed_session_id"), UUID)
+        complete = raw.get("terminal_event") == "turn.completed" and type(raw.get("exit_code")) is int and raw["exit_code"] == 0
+        fresh = "resumed_session_id" in raw and raw["resumed_session_id"] is None
+        candidate = (call, session, resumed, fresh, complete)
+        prior = by_path.get(key)
+        if prior is None or (complete and not prior[4] and call["started_at"] == prior[0]["started_at"]):
+            by_path[key] = candidate
+        elif prior != candidate and not (prior[4] and not complete and call["started_at"] == prior[0]["started_at"]):
+            conflicts.add(key)
+
+    # Retain only the receipt's final usage event. The CLI emits a session total.
+    # Session IDs are used locally for attribution and omitted from the published state.
+    calls = sorted(by_path.values(), key=lambda item: (time_value(item[0]["started_at"]), item[0]["reference"]))
+    session_owners = {}
+    for call, session, *_ in calls:
+        if session:
+            session_owners.setdefault(session, set()).add(call["peer"])
+    missing_peers = {peer for reference, peer in declared.items() if reference not in by_path}
+    previous = {}
+    seen_sessions = set()
+    result = []
+    for item in calls:
+        call, session, resumed, fresh, _ = item
+        prior = previous.get(call["peer"])
+        previous[call["peer"]] = item
+        new_session = fresh and session not in seen_sessions
+        if session:
+            seen_sessions.add(session)
+        counts = scope_counts(item, conflicts)
+        gap = "unattributed" if call["usage"] else "no_usage"
+        raw_counts = call["usage"][-1] if call["usage"] else {}
+        call["usage"] = [raw_counts] if raw_counts and call["reference"] not in conflicts else []
+        if counts and session and len(session_owners[session]) == 1:
+            if new_session:
+                call["attribution"] = attributed_call("new_session", counts, call)
+            elif (resumed == session and call["peer"] not in missing_peers and prior
+                  and prior[1] == session and comparable(prior[0], call)):
+                baseline = scope_counts(prior, conflicts)
+                if baseline:
+                    delta = {key: value - baseline[key] for key, value in counts.items() if key in baseline}
+                    if delta and all(value >= 0 for value in delta.values()):
+                        delta = bounded_subsets(delta)
+                        if delta:
+                            call["attribution"] = attributed_call("session_delta", delta, call, prior[0]["reference"])
+        if "attribution" not in call:
+            call["usage_gap"] = gap
+        result.append(call)
+    return result
+
+
+def time_value(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")) if stamp else None
+
+
+def bounded_subsets(counts):
+    counts = counts.copy()
+    for subset, total in (("cached_input_tokens", "input_tokens"), ("reasoning_output_tokens", "output_tokens")):
+        if subset in counts and total in counts and counts[subset] > counts[total]:
+            del counts[subset]
+    return counts
+
+
+def scope_counts(item, conflicts):
+    call, _, _, _, complete = item
+    if not complete or call["reference"] in conflicts or not call["usage"]:
+        return None
+    totals = call["usage"][-1]
+    # The CLI also emits its zero-filled default when no usage update was received.
+    if not any(totals.values()):
+        return None
+    return bounded_subsets(totals)
+
+
+def comparable(prior, current):
+    return (prior["finished_at"] and time_value(prior["finished_at"]) <= time_value(current["started_at"])
+            and time_value(prior["started_at"]) < time_value(current["started_at"])
+            and prior["requested_model"] and prior["requested_model"] == current["requested_model"]
+            and prior["requested_effort"] and prior["requested_effort"] == current["requested_effort"])
+
+
+def attributed_call(basis, counts, call, baseline=None):
+    start = time_value(call["started_at"])
+    finish = time_value(call["finished_at"])
+    elapsed = round((finish - start).total_seconds() * 1000) if finish else 0
+    return {
+        "basis": basis,
+        "tokens": counts,
+        "elapsed_ms": elapsed if elapsed > 0 else None,
+        "baseline_reference": baseline,
     }
 
 
@@ -194,7 +315,16 @@ def project(snapshot, workflow):
     task_owners = {task["id"]: task["owner"] for task in tasks}
     if len(task_owners) != len(tasks) or any(not task["id"] or task["owner"] not in peers for task in tasks):
         raise InvalidSnapshot("invalid task list")
-    invocations = [invocation_summary(item) for item in map(object_fields, raw["invocations"])]
+    declared = {}
+    for item in map(object_fields, raw["tasks"]):
+        task_id = item.get("id")
+        meta = object_fields(item.get("metadata"))
+        for path in entries(meta.get("runs")):
+            reference = path + r"\invocation.json" if isinstance(path, str) else ""
+            parsed = re.fullmatch(RECEIPT, reference)
+            if parsed and parsed.groups() == (task_owners.get(task_id), task_id):
+                declared[reference] = task_owners[task_id]
+    invocations = invocation_attribution(raw["invocations"], task_owners, declared)
 
     return {
         "at": at,
@@ -206,7 +336,7 @@ def project(snapshot, workflow):
         "agents": agents,
         "tasks": tasks,
         "gates": {stage: acknowledge_gate(raw["gates"].get(stage)) for stage in STAGES},
-        "invocations": [item for item in invocations if item and task_owners.get(item["task_id"]) == item["peer"]],
+        "invocations": invocations,
     }
 
 
