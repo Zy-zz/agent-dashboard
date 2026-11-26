@@ -212,7 +212,7 @@ assert.doesNotMatch(plot,/缓存读取（含于输入）/);
 const gapCall={...missingTiming,started_at:at,finished_at:new Date(now+6000).toISOString()};
 assert.match(runtimeChartPlot(runtimeChartTracks(runtimeChartSeries([pricedCall,gapCall]),fleet.roles,'all'),440,pricing).markup,/runtime-chart-gap/);
 const pricedFleet=runtimeFleet({...snapshot,pricing,invocations:[pricedCall,missingTiming],
-  gates:{...gates,P0:{...gates.P0,decision:'passed'},P4:{...gates.P4,decision:'passed'}}},definition);
+  gates:{...gates,P0:{...gates.P0,decision:'passed'},P5:{...gates.P5,decision:'passed'}}},definition);
 const pricedSummary=runtimeSummaryMarkup(pricedFleet);
 assert.match(pricedSummary,/当前阶段 <strong>P1<\/strong>.*验收阶段 <strong>1\/13<\/strong>.*任务 <strong>1\/2<\/strong>/);
 const pricedRole=pricedFleet.roles.find(role=>role.peer==='worker-03');
@@ -234,7 +234,20 @@ assert.equal(definition.length,13);
 const stages = workflowStages(definition,snapshot);
 assert.equal(stages[0].status,'unknown');
 assert.equal(stages[0].tasks[0].state,'completed');
-assert.deepEqual(stages.slice(4).map(stage=>stage.status), Array(9).fill('planned'));
+assert.deepEqual(stages.filter(stage=>stage.authorized).map(stage=>stage.id),['P0','P1','P2','P3','P4']);
+assert.deepEqual(stages[4].depends,['P3']);
+assert.equal(stages[4].status,'unknown');
+assert.deepEqual(stages.slice(5).map(stage=>stage.status),Array(8).fill('planned'));
+assert.match(workflowDetail(stages[4]),/P4 领域模型与持久化.*前置阶段.*P3/);
+const throughP2={...gates,...Object.fromEntries(['P0','P1','P2'].map(id=>[id,{...gates[id],decision:'passed'}]))};
+for(const decision of ['unknown','failed','passed']){
+  const gated={...snapshot,gates:{...throughP2,P3:{...gates.P3,decision}}};
+  const current=decision==='passed'?'P4':'P3';
+  const accepted=decision==='passed'?4:3;
+  const summary=runtimeSummaryMarkup(runtimeFleet(gated,definition));
+  assert.ok(summary.includes('当前阶段 <strong>'+current+'</strong>'));
+  assert.ok(summary.includes('验收阶段 <strong>'+accepted+'/13</strong>'));
+}
 assert.ok(stages[0].evidence.includes(receipt));
 assert.ok(stages[0].evidence.includes('artifact:'+artifact));
 for (const columns of [5,3]) {

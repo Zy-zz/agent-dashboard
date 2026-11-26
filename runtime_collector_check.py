@@ -42,7 +42,7 @@ def synthetic_snapshot():
         "machine": {"id": "zy-windows-02", "name": UNSAFE, "os": "Windows Server 2022"},
         "run_id": "vasp-personal-initial",
         "workflow": WORKFLOW,
-        "authorized_stages": ["P0", "P1", "P2", "P3"],
+        "authorized_stages": ["P0", "P1", "P2", "P3", "P4"],
         "backend": "codex-cli",
         "protocolVersion": "0.3.0",
         "agents": [
@@ -285,6 +285,18 @@ class CollectorCheck(unittest.TestCase):
         source["workflow"] = [*WORKFLOW[:-1]]
         with self.assertRaises(collector.InvalidSnapshot):
             collector.project(source, WORKFLOW)
+
+        source = synthetic_snapshot()
+        legacy_workflow = [{**stage, "authorized": False} if stage["id"] == "P4" else stage for stage in WORKFLOW]
+        legacy_authorized = source["authorized_stages"][:-1]
+        for overrides in (
+            {"workflow": legacy_workflow},
+            {"authorized_stages": legacy_authorized},
+            {"workflow": legacy_workflow, "authorized_stages": legacy_authorized},
+        ):
+            with self.subTest(stale_fields=tuple(overrides)):
+                with self.assertRaises(collector.InvalidSnapshot):
+                    collector.project({**source, **overrides}, WORKFLOW)
 
     def test_flowline_local_price_refresh_and_coverage(self):
         source = synthetic_snapshot()
