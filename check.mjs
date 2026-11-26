@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {scenario,fleetScenario,scopeSummary,roleHasIssue,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
 import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera,wheelCamera,zoomCameraAt,roleEdgeRoute,edgeArrowMarker} from './src/layout.mjs';
 for(const mode of Object.keys(scenarioMeta))for(const checkpoint of [0,1,2]){
@@ -137,6 +138,48 @@ for(const [axis,position] of [['x',anchor.x],['y',anchor.y]]){
 }
 assert.equal(zoomCameraAt(initialCamera,1e3,anchor.x,anchor.y).scale,1.7);
 assert.equal(zoomCameraAt(initialCamera,1e-3,anchor.x,anchor.y).scale,.15);
+
+// Exercise the registered viewport listener and its camera cancellation path.
+const cameraFunctions=app.slice(app.indexOf('function applyCamera(){'),app.indexOf('function moveCamera('));
+const wheelListener=app.match(/^viewport\.addEventListener\('wheel',event=>\{[\s\S]*?^\},\{passive:false\}\);/m)?.[0];
+assert.ok(wheelListener&&cameraFunctions.includes('function cancelCameraMotion'));
+const viewportEvents=Object.assign(new EventTarget(),{
+  clientWidth:anchor.width,clientHeight:anchor.height,getBoundingClientRect:()=>({left:11,top:23}),
+});
+const wheelWorld={style:{},dataset:{cameraAnimating:'true'}};
+const wheelElements={world:wheelWorld,'zoom-value':{},'edge-lens':{}};
+const cancelledFrames=[];
+const wheelContext={viewport:viewportEvents,graph:{},drag:null,camera:initialCamera,
+  cameraFrame:17,cameraTarget:{x:999,y:999,scale:1.6},pending:'reveal',wheelCamera,
+  $:id=>wheelElements[id],cancelAnimationFrame:id=>cancelledFrames.push(id)};
+runInNewContext(cameraFunctions+'\n'+wheelListener,wheelContext);
+function dispatchWheel(selectors,ctrlKey,isContentEditable=false){
+  const target={isContentEditable,closest:query=>query.split(',').some(selector=>selectors.includes(selector))?{}:null};
+  const event=new Event('wheel',{cancelable:true});
+  Object.assign(event,{ctrlKey,deltaMode:0,deltaX:0,deltaY:-16,clientX:anchor.x+11,clientY:anchor.y+23});
+  Object.defineProperty(event,'target',{value:target});
+  viewportEvents.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+assert.equal(dispatchWheel(['.node-inline'],false),false);
+assert.equal(wheelContext.camera,initialCamera);
+assert.equal(wheelContext.pending,'reveal');
+assert.deepEqual(cancelledFrames,[]);
+assert.equal(dispatchWheel(['.node-inline'],true),true);
+assert.deepEqual(wheelContext.camera,pinched);
+assert.equal(wheelWorld.style.transform,'translate('+pinched.x+'px,'+pinched.y+'px) scale('+pinched.scale+')');
+assert.equal(wheelContext.cameraFrame,null);
+assert.equal(wheelContext.cameraTarget,null);
+assert.equal(wheelContext.pending,null);
+assert.equal(wheelWorld.dataset.cameraAnimating,'false');
+assert.deepEqual(cancelledFrames,[17]);
+for(const selectors of [['.node-inline','input'],['.node-inline','select'],['.canvas-top'],['.zoom-controls']]){
+  assert.equal(dispatchWheel(selectors,true),false);
+}
+assert.equal(dispatchWheel(['.node-inline'],true,true),false);
+assert.deepEqual(wheelContext.camera,pinched);
+assert.deepEqual(cancelledFrames,[17]);
+console.log('PASS: registered wheel handler preserves detail scroll and native controls; detail pinch cancels default and pending camera motion.');
 
 // Ports clear the measured rectangles and arrows point to the arrival boundary.
 const boxA={x:22,y:80,width:216,height:154},boxB={x:22,y:285,width:376,height:310};

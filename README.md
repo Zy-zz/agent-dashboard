@@ -100,7 +100,9 @@ git -C $dashboardRuntimeBundle -c core.autocrlf=false apply --check -- $dashboar
 if ($LASTEXITCODE -ne 0) { throw 'Patch applicability check failed' }
 ```
 
-激活或回滚由 Windows 操作员在维护窗口执行。先暂停派单并等当前任务结束。可在现有运行时终端用 Ctrl+C 正常关闭。如果服务由后台启动器运行，以下停止命令先核对 Windows2 实时进程身份与任务状态，再清理该已退出进程遗留的专用锁。
+激活或回滚由 Windows 操作员在维护窗口执行。Windows2 使用现有的 `VASP-A2A-Governor` 按需计划任务。任务动作为 `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File C:\Users\Administrator\vasp-control\run-runtime.ps1`，可跨 SSH 会话保持运行。初始引导会用旧包覆盖生产者源码，两种操作均通过现有计划任务重启。
+
+先暂停派单并等待模型工作排空。下面的停止步骤核对当前运行时进程和任务状态，等待计划任务回到 `Ready` 且旧 PID 退出。若该进程留下专用锁，只清理属于该旧 PID 的锁。
 
 ```powershell
 $dashboardRuntimeState = Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:47820/runtime/snapshot'
@@ -113,10 +115,16 @@ if ($dashboardRuntimeProcess.ExecutablePath -ne $dashboardPython -or
     -not $dashboardRuntimeProcess.CommandLine.Contains('C:\Users\Administrator\.codex\a2a-stacks\vasp-personal.yaml')) {
   throw 'Runtime process identity differs'
 }
-Stop-Process -Id $dashboardRuntimePid -ErrorAction Stop
-if (Get-Process -Id $dashboardRuntimePid -ErrorAction SilentlyContinue) {
-  Wait-Process -Id $dashboardRuntimePid -Timeout 10 -ErrorAction Stop
-}
+$dashboardRuntimeTask = 'VASP-A2A-Governor'
+Stop-ScheduledTask -TaskName $dashboardRuntimeTask -ErrorAction Stop
+$dashboardStopDeadline = [DateTime]::UtcNow.AddSeconds(30)
+do {
+  $dashboardTaskState = (Get-ScheduledTask -TaskName $dashboardRuntimeTask -ErrorAction Stop).State
+  $dashboardOldProcess = Get-Process -Id $dashboardRuntimePid -ErrorAction SilentlyContinue
+  if ($dashboardTaskState -eq 'Ready' -and !$dashboardOldProcess) { break }
+  if ([DateTime]::UtcNow -ge $dashboardStopDeadline) { throw 'Wait for the scheduled task and old runtime process to exit' }
+  Start-Sleep -Seconds 1
+} while ($true)
 $dashboardRuntimeLock = 'C:\Users\Administrator\a2a-stacks\vasp-personal\runtime.lock'
 if (Test-Path -LiteralPath $dashboardRuntimeLock -PathType Leaf) {
   if ((Get-Content -LiteralPath $dashboardRuntimeLock -Raw).Trim() -ne [string]$dashboardRuntimePid) { throw 'Runtime lock owner differs' }
@@ -124,17 +132,27 @@ if (Test-Path -LiteralPath $dashboardRuntimeLock -PathType Leaf) {
 }
 ```
 
-退出后应用补丁，再通过现有启动器重启。
+退出后应用已审核的补丁，再启动现有计划任务。
 
 ```powershell
 git -C $dashboardRuntimeBundle -c core.autocrlf=false apply -- $dashboardMetadataPatch
 if ($LASTEXITCODE -ne 0) { throw 'Metadata patch failed' }
-Start-Process -FilePath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList @('-NoProfile','-File','C:\Users\Administrator\vasp-control\run-runtime.ps1') -WindowStyle Hidden
+Start-ScheduledTask -TaskName VASP-A2A-Governor -ErrorAction Stop
 ```
 
-启动后检查 `http://127.0.0.1:47820/health` 至 `http://127.0.0.1:47824/health`，确认既有运行态和 gate。新开的 MCP 桥接进程可在 `tools/list` 中看到 `send_task` 的 `title` 与 `summary`。旧任务保留历史命名，已在内存中的旧桥接会话下次启动时加载新 schema。
+启动后，在独立的新 SSH 会话运行下面的健康检查。结束启动会话后再从独立会话重复。各次应显示同一个新 PID，且与停止前的 PID 不同。核对五个 peer、协议、后端和 P0 gate。
 
-回滚时先执行相同的排空与停止步骤，再逆向应用补丁并校验原文件哈希，随后使用同一启动器。
+```powershell
+$dashboardHealth = @(47820..47824 | ForEach-Object {
+  Invoke-RestMethod -TimeoutSec 5 -ErrorAction Stop -Uri ("http://127.0.0.1:{0}/health" -f $_)
+})
+if ($dashboardHealth.Count -ne 5 -or @($dashboardHealth | Where-Object { !$_.ok }).Count) { throw 'A2A health is incomplete' }
+$dashboardHealth | Select-Object peer,pid,a2aProtocolVersion,backend,@{n='P0';e={$_.gates.P0.decision}}
+```
+
+新开的 MCP 桥接进程可在 `tools/list` 中看到 `send_task` 的 `title` 与 `summary`。旧任务保留历史命名，现有桥接进程在下次启动时加载新 schema。
+
+回滚时执行相同的排空、身份核对、停止和等待步骤，再逆向应用补丁并校验原文件哈希。启动同一计划任务并重复独立 SSH 会话健康检查。
 
 ```powershell
 git -C $dashboardRuntimeBundle -c core.autocrlf=false apply --reverse --check -- $dashboardMetadataPatch
@@ -142,7 +160,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Rollback check failed' }
 git -C $dashboardRuntimeBundle -c core.autocrlf=false apply --reverse -- $dashboardMetadataPatch
 if ($LASTEXITCODE -ne 0) { throw 'Rollback failed' }
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $dashboardRuntimeSource).Hash -ne $dashboardSourceHash) { throw 'Rollback source hash differs' }
-Start-Process -FilePath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList @('-NoProfile','-File','C:\Users\Administrator\vasp-control\run-runtime.ps1') -WindowStyle Hidden
+Start-ScheduledTask -TaskName VASP-A2A-Governor -ErrorAction Stop
 ```
 ## 静态示例与开发检查
 

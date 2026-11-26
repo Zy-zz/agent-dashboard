@@ -1416,7 +1416,10 @@ const viewport=$('viewport');
 // Keep keyboard navigation inside the transformed canvas, rather than native scroll.
 viewport.addEventListener('focusin',e=>{const node=e.target.closest('.node-trigger');if(node&&graph&&!rendering&&!layoutFrame&&!layoutAnimation)revealRole(node.dataset.openRole);});
 viewport.addEventListener('wheel',event=>{
-  if(!graph||drag||event.defaultPrevented||!event.cancelable||event.target.closest('.node-inline,.edge-lens,.canvas-top,.canvas-search,.zoom-controls,input,select,textarea,a,summary,[contenteditable=true]'))return;
+  if(!graph||drag||event.defaultPrevented||!event.cancelable)return;
+  const target=event.target;
+  if(target.isContentEditable||target.closest('.edge-lens,.canvas-top,.canvas-search,.zoom-controls,input,select,textarea,option'))return;
+  if(!event.ctrlKey&&target.closest('.node-inline,a,summary'))return;
   const rect=viewport.getBoundingClientRect();
   const next=wheelCamera(camera,event,{width:viewport.clientWidth,height:viewport.clientHeight,x:event.clientX-rect.left,y:event.clientY-rect.top});
   if(next===camera)return;

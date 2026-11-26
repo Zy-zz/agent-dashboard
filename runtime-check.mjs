@@ -102,6 +102,12 @@ assert.deepEqual(stats.counts.input_tokens,{count:3,total:37});
 assert.deepEqual(stats.counts.cached_input_tokens,{count:2,total:0});
 assert.deepEqual(stats.counts.output_tokens,{count:2,total:6});
 assert.deepEqual(runtimeChartSeries(samples,null,now).map(point=>point.rate),[1,null,null,null]);
+const laterAt=new Date(now+5000).toISOString();
+const polled=runtimeObservation({...state,checked_at:laterAt,snapshot:{...snapshot,at:laterAt,invocations:samples}},live.snapshot,now+5000);
+const polledAgain=runtimeObservation({...state,checked_at:laterAt,snapshot:{...snapshot,at:laterAt,invocations:[...samples,...samples]}},polled.snapshot,now+5000);
+assert.equal(polledAgain.status,'live');
+assert.deepEqual(runtimeUsageStats(runtimeFleet(polledAgain.snapshot,definition).calls),runtimeUsageStats(runtimeFleet(polled.snapshot,definition).calls));
+console.log('PASS: repeated polling preserves usage totals and rate coverage for repeated receipts.');
 assert.doesNotMatch(markup,/\$0\.00|模拟数据|已验收/);
 
 assert.equal(definition.length,13);
