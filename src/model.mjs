@@ -7,12 +7,12 @@ export const sources=[
   {name:'OpenTelemetry · GenAI observability',url:'https://opentelemetry.io/blog/2026/genai-observability/'}
 ];
 const roles=[
-  {id:'lead',name:'统筹',initial:'CO',tone:'teal',x:3,y:234,brief:'拆解任务、分配职责、汇总交付；负责最终目标，不替代独立验收。',runtime:'Local SDK',model:'模型 A',task:'等待验证结果，汇总交付',state:'waiting'},
-  {id:'research',name:'研究',initial:'RE',x:36,y:54,brief:'收集来源并定义领域模型，交付可追溯的研究结论。',runtime:'Local SDK',model:'模型 B',task:'调研与数据模型已提交',state:'completed'},
-  {id:'build',name:'开发',initial:'DE',tone:'teal',x:36,y:234,brief:'实现界面和事件适配。两个实例分别负责图形界面与输入适配。',runtime:'Local SDK',model:'模型 A / B',task:'交付已验收，等待复核反馈',state:'waiting'},
-  {id:'test',name:'测试',initial:'QA',x:36,y:414,brief:'验证任务行为和跨设备交互，给出独立测试证据。',runtime:'Local SDK',model:'模型 B',task:'运行端到端回归',state:'running'},
-  {id:'verify',name:'验证',initial:'VE',tone:'purple',x:69,y:136,brief:'依据验收条件核对产物，远端验证能力通过 A2A 调用。',runtime:'A2A',model:'远端未披露',task:'等待远端访问凭据',state:'blocked'},
-  {id:'deliver',name:'交付',initial:'SH',x:69,y:332,brief:'整理已验收产物，形成最终交付索引；等待验证完成后执行。',runtime:'Handoff',model:'模型 A',task:'等待验收与交接',state:'queued'}
+  {id:'lead',column:0,name:'统筹',initial:'CO',tone:'teal',x:3,y:234,brief:'拆解任务、分配职责、汇总交付；负责最终目标，不替代独立验收。',runtime:'Local SDK',model:'模型 A',task:'等待验证结果，汇总交付',state:'waiting'},
+  {id:'research',column:1,name:'研究',initial:'RE',x:36,y:54,brief:'收集来源并定义领域模型，交付可追溯的研究结论。',runtime:'Local SDK',model:'模型 B',task:'调研与数据模型已提交',state:'completed'},
+  {id:'build',column:1,name:'开发',initial:'DE',tone:'teal',x:36,y:234,brief:'实现界面和事件适配。两个实例分别负责图形界面与输入适配。',runtime:'Local SDK',model:'模型 A / B',task:'交付已验收，等待复核反馈',state:'waiting'},
+  {id:'test',column:1,name:'测试',initial:'QA',x:36,y:414,brief:'验证任务行为和跨设备交互，给出独立测试证据。',runtime:'Local SDK',model:'模型 B',task:'运行端到端回归',state:'running'},
+  {id:'verify',column:2,name:'验证',initial:'VE',tone:'purple',x:69,y:136,brief:'依据验收条件核对产物，远端验证能力通过 A2A 调用。',runtime:'A2A',model:'远端未披露',task:'等待远端访问凭据',state:'blocked'},
+  {id:'deliver',column:2,name:'交付',initial:'SH',x:69,y:332,brief:'整理已验收产物，形成最终交付索引；等待验证完成后执行。',runtime:'Handoff',model:'模型 A',task:'等待验收与交接',state:'queued'}
 ];
 const agents=[
   {id:'agent-01',role_id:'lead',alias:'coordinator',parent_id:null,state:'waiting',model:'模型 A'},
@@ -129,6 +129,44 @@ export function scenario(mode='mixed',checkpoint=2){
   if(checkpoint<2)rs=rs.map(r=>({...r,task:r.id==='build'?'关系图交互与事件适配':r.id==='research'&&checkpoint===0?'整理官方来源与领域模型':r.id==='test'&&checkpoint===0?'等待验收基线与开发产物':r.task}));
   return {mode,checkpoint,meta:scenarioMeta[mode],roles:rs,agents:as,edges:es,tasks:ts,calls:cs,events:ev,budget:40,minutes:20,time:['14:10','14:20','14:30'][checkpoint]};
 }
+export function fleetScenario(){
+  const data=scenario();
+  data.machines=[
+    {id:'machine-mac',name:'mac-studio',os:'macOS · arm64',status:'online'},
+    {id:'machine-linux',name:'linux-worker',os:'Linux · x86_64',status:'online'},
+    {id:'machine-windows',name:'windows-verify',os:'Windows · x86_64',status:'online'}
+  ];
+  data.clusters=[
+    {id:'build-cluster',machine_id:'machine-mac',name:'产品开发',runtime:'Agent + Subagents',run_id:'RUN-024'},
+    {id:'quality-cluster',machine_id:'machine-linux',name:'质量回归',runtime:'Antigravity Swarm',run_id:'QA-008'},
+    {id:'review-cluster',machine_id:'machine-windows',name:'独立验收',runtime:'A2A',run_id:'REV-003'}
+  ];
+  data.roles.splice(3,0,{id:'quality-lead',kind:'lead',name:'质量统筹',initial:'CO',runtime:'Antigravity',model:'模型 B',state:'running',task:'协调回归任务与验收结果',brief:'在共享看板拆解回归任务，汇总测试结果，并向开发集群报告。'});
+  for(const role of data.roles){
+    role.kind??=role.id;
+    role.cluster_id=['quality-lead','test'].includes(role.id)?'quality-cluster':['verify','deliver'].includes(role.id)?'review-cluster':'build-cluster';
+    const cluster=data.clusters.find(c=>c.id===role.cluster_id);
+    role.machine_id=cluster.machine_id;role.run_id=cluster.run_id;
+    if(role.cluster_id==='quality-cluster')role.runtime='Antigravity';
+  }
+  data.agents.push({id:'agent-08',role_id:'quality-lead',alias:'quality-coordinator',parent_id:null,state:'running',model:'模型 B'});
+  for(const agent of data.agents){
+    const role=data.roles.find(r=>r.id===agent.role_id);
+    agent.machine_id=role.machine_id;agent.cluster_id=role.cluster_id;
+    if(role.cluster_id==='quality-cluster')agent.parent_id=null;
+  }
+  data.tasks.push({id:'T13',name:'协调回归与独立验收',role:'quality-lead',state:'running',depends:['T03'],evidence:null,criterion:'测试任务有明确执行者，结果向开发与验收集群可追溯地汇总。',milestone:'M3',priority:'P1'});
+  for(const task of data.tasks){const role=data.roles.find(r=>r.id===task.role);task.cluster_id=role.cluster_id;task.run_id=role.run_id;}
+  for(const call of data.calls){const agent=data.agents.find(a=>a.id===call.agent_id);call.machine_id=agent.machine_id;call.cluster_id=agent.cluster_id;}
+  data.edges=data.edges.map(e=>e.from==='lead'&&e.to==='test'?{...e,to:'quality-lead'}:e);
+  data.edges.push({from:'quality-lead',to:'test',kind:'message',label:'分配回归',at:2});
+  return data;
+}
+export function scopeSummary(data,{machineId=null,clusterId=null}={}){
+  const roles=data.roles.filter(r=>(!machineId||r.machine_id===machineId)&&(!clusterId||r.cluster_id===clusterId)),ids=new Set(roles.map(r=>r.id));
+  return summary({...data,roles,agents:data.agents.filter(a=>ids.has(a.role_id)),tasks:data.tasks.filter(t=>ids.has(t.role))});
+}
+export function roleHasIssue(role){return ['blocked','failed','error'].includes(role.state);}
 export function summary(data,roleId=null){
   const selectedAgents=data.agents.filter(a=>!roleId||a.role_id===roleId);
   const agentIds=new Set(selectedAgents.map(a=>a.id));

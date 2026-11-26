@@ -1,13 +1,19 @@
 {
-  "version": "0.5",
+  "version": "0.6",
   "date": "2026-11-26",
-  "stage": "current-run canvas design; synthetic data only",
+  "stage": "multi-machine canvas design; synthetic data only",
   "model_checks": [
     "15 scenario snapshots",
     "Expanded role layout bounds and pairwise non-overlap",
     "Unique call costs and unknown cost coverage",
     "Accepted versus submitted progress",
-    "Recent TPS: builder 80, tester 50, remote unknown preserved"
+    "Recent TPS: builder 80, tester 50, remote unknown preserved",
+    "3-machine / 3-cluster / 7-role / 8-instance / 13-task fixture integrity",
+    "Per-machine and per-cluster cost and task scopes match global totals",
+    "Multiple clusters per machine; empty machine and cluster bounds",
+    "Repeated role identity across independent clusters",
+    "Blocked / failed / error issue states",
+    "Machine and cluster bounds interpolate with node geometry"
   ],
   "browser_checks": [
     "TPS and Cost chart rendered on one shared time axis",
@@ -22,7 +28,18 @@
     "Custom 14:26–14:28 range: $3.22, observed mean TPS 45.3",
     "Invalid end-before-start rejected without changing the plotted range",
     "Expanded developer node: facts/body share x and width; no horizontal overflow or pseudo stripe",
-    "320×900: floating window within visible bounds, 296px width; expanded task fits horizontally"
+    "320×900: floating window within visible bounds, 296px width; expanded task fits horizontally",
+    "3 machine groups and 3 clusters appear on the same canvas",
+    "4 cross-machine relation paths with source and destination metadata",
+    "Machine title click focuses the selected machine",
+    "Cross-machine detail shows mac-studio / 产品开发 to windows-verify / 独立验收",
+    "Search linux-worker finds 2 roles and opens quality coordinator",
+    "Blocked verifier remains opacity 1 when unrelated research role is selected",
+    "320×900 blocked node fits x=8 to296, bottom709; no horizontal overflow",
+    "1280×850 final multi-machine overview; floating chart moved to lower right",
+    "320×900 explicit fit displays all 3 machine frames within bounds",
+    "Cluster alert click from 16% overview opens verifier at 100% readable scale",
+    "Final browser console check: no captured errors or warnings"
   ],
   "responsive_checks": {
     "widths_px": [
@@ -37,9 +54,10 @@
   },
   "limitations": [
     "No real agent telemetry or runtime control",
-    "Column order is based on fixture roles; arbitrary large graphs need runtime layout",
     "Frame samples are local browser observations, not a production performance guarantee",
-    "Connection messages and acceptance evidence are simulated"
+    "Connection messages and acceptance evidence are simulated",
+    "Machine, cluster and role telemetry remains fixture data; no collectors or network ingestion",
+    "Grouped vertical layout and heuristic cross-machine routing; complex large graphs need further layout work"
   ],
   "removed": [
     "Replay footer, slider, timer and handlers",
@@ -140,7 +158,7 @@
     "native_canvas_scroll": 0,
     "card_boundary": "Single clipped border; removed overlapping left stripe; aligned sticky facts and scrollport",
     "internal_hierarchy": [
-      "solid role color header",
+      "neutral header with small role identity badge",
       "three semantic metric tiles",
       "individual task rows and status badges",
       "distinct instance and usage surfaces"
@@ -148,6 +166,12 @@
     "latest_responsive_checks": [
       "1280×720 default browser",
       "320×900 with expanded task and floating 15m chart"
-    ]
+    ],
+    "identity_and_alerts": {
+      "role_color": "small identity badge; neutral card header and body",
+      "issue_border": "#EC705B",
+      "issue_header": "#F7D2C7",
+      "unrelated_issue_opacity": 1
+    }
   }
 }

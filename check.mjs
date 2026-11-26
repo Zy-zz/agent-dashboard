@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {scenario,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
-import {layoutRoles,recentRoleCall,easeOut,blendLayout,blendCamera} from './src/layout.mjs';
+import {scenario,fleetScenario,scopeSummary,roleHasIssue,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
+import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera} from './src/layout.mjs';
 for(const mode of Object.keys(scenarioMeta))for(const checkpoint of [0,1,2]){
   const data=scenario(mode,checkpoint),rs=new Set(data.roles.map(r=>r.id)),as=new Set(data.agents.map(a=>a.id)),ts=new Set(data.tasks.map(t=>t.id));
   assert.equal(rs.size,data.roles.length);assert.equal(as.size,data.agents.length);assert.equal(ts.size,data.tasks.length);
@@ -75,3 +75,41 @@ assert.equal(metricSeries(scenario(),{start:'14:30',end:'14:30'}).length,1);
 assert.deepEqual(metricSeries(scenario(),{start:'14:30',end:'14:29'}),[]);
 assert.deepEqual(metricSeries(duplicate,{minutes:null}),all);
 console.log('PASS: preset/custom time ranges, single-minute view, unknown TPS history and all-run cost checked.');
+
+const fleet=fleetScenario();
+assert.equal(fleet.machines.length,3);assert.equal(fleet.clusters.length,3);
+assert.equal(fleet.roles.length,7);assert.equal(summary(fleet).tasks,13);
+for(const role of fleet.roles){assert(fleet.machines.some(m=>m.id===role.machine_id));assert(fleet.clusters.some(c=>c.id===role.cluster_id&&c.machine_id===role.machine_id));}
+for(const agent of fleet.agents){const role=fleet.roles.find(r=>r.id===agent.role_id);assert.equal(agent.machine_id,role.machine_id);assert.equal(agent.cluster_id,role.cluster_id);}
+for(const call of fleet.calls){assert.equal(call.machine_id,fleet.agents.find(a=>a.id===call.agent_id).machine_id);}
+assert.equal(fleet.roles.filter(r=>r.kind==='lead').length,2,'same role identity can exist in independent clusters');
+assert.equal(fleet.machines.reduce((n,m)=>n+scopeSummary(fleet,{machineId:m.id}).tasks,0),summary(fleet).tasks);
+assert(Math.abs(fleet.machines.reduce((n,m)=>n+scopeSummary(fleet,{machineId:m.id}).cost,0)-summary(fleet).cost)<1e-8);
+assert.equal(scopeSummary(fleet,{machineId:'machine-windows'}).blocked,1);
+assert.equal(scopeSummary(fleet,{clusterId:'quality-cluster'}).instances,2);
+const machineOf=id=>fleet.roles.find(r=>r.id===id).machine_id;
+assert(fleet.edges.filter(e=>machineOf(e.from)!==machineOf(e.to)).length>=4);
+for(const expandedId of [null,...fleet.roles.map(r=>r.id)]){
+  const sizes=Object.fromEntries(fleet.roles.map(r=>[r.id,{width:r.id===expandedId?376:216,height:r.id===expandedId?560:154}]));
+  const layout=layoutFleet(fleet,sizes),ps=Object.values(layout.positions);
+  for(const role of fleet.roles){const p=layout.positions[role.id],m=layout.machines[role.machine_id],c=layout.clusters[role.cluster_id];assert(p.x>=c.x&&p.y>=c.y+36&&p.x+p.width<=c.x+c.width&&p.y+p.height<=c.y+c.height);assert(c.x>=m.x&&c.y>=m.y&&c.x+c.width<=m.x+m.width&&c.y+c.height<=m.y+m.height);}
+  ps.forEach((a,i)=>ps.slice(i+1).forEach(b=>assert(!(a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y))));
+}
+const multi=structuredClone(fleet);multi.clusters.push({id:'extra-cluster',machine_id:'machine-mac',name:'另一运行'});multi.roles.push({...multi.roles[0],id:'extra-lead',cluster_id:'extra-cluster'});
+const extraLayout=layoutFleet(multi,Object.fromEntries(multi.roles.map(r=>[r.id,{width:216,height:154}])));
+assert(extraLayout.clusters['extra-cluster'].y>extraLayout.clusters['build-cluster'].y+extraLayout.clusters['build-cluster'].height);
+const unknownLayout=layoutRoles([{id:'new-runtime-role'}],{'new-runtime-role':{width:216,height:154}});assert(unknownLayout.positions['new-runtime-role'],'layout must not rely on fixture role names');
+console.log('PASS: multi-machine scopes, repeated role identities, cross-machine edges, group containment and multiple clusters per machine.');
+
+for(const state of ['blocked','failed','error'])assert(roleHasIssue({state}));
+for(const state of ['running','completed','queued','waiting'])assert(!roleHasIssue({state}));
+const empty=structuredClone(fleet);empty.machines.push({id:'empty-host'});empty.clusters.push({id:'empty-cluster',machine_id:'empty-host'});
+const emptyLayout=layoutFleet(empty,Object.fromEntries(empty.roles.map(r=>[r.id,{width:216,height:154}])));
+assert(emptyLayout.clusters['empty-cluster'].height>=40);
+assert(emptyLayout.machines['empty-host'].y+emptyLayout.machines['empty-host'].height<=emptyLayout.height);
+const before=layoutFleet(fleet,Object.fromEntries(fleet.roles.map(r=>[r.id,{width:216,height:154}])));
+const after=layoutFleet(fleet,Object.fromEntries(fleet.roles.map(r=>[r.id,{width:r.id==='build'?376:216,height:r.id==='build'?560:154}])));
+const halfway=blendLayout(before,after,.5);
+assert.equal(halfway.machines['machine-mac'].width,(before.machines['machine-mac'].width+after.machines['machine-mac'].width)/2);
+assert.deepEqual(blendLayout(before,after,1),after);
+console.log('PASS: failed/error alerts, empty hosts/clusters and animated machine bounds.');

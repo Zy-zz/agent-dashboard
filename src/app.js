@@ -1,38 +1,51 @@
-import {scenario,summary,throughput,evidence,metricSeries} from './model.mjs';
-import {layoutRoles,recentRoleCall,easeOut,blendCamera,blendLayout} from './layout.mjs';
+import {fleetScenario,scopeSummary,roleHasIssue,summary,throughput,evidence,metricSeries} from './model.mjs';
+import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout} from './layout.mjs';
 
 const $=id=>document.getElementById(id);
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>'$'+n.toFixed(2);
 const compact=n=>n>=1000?(n/1000).toFixed(1)+'k':String(n);
-const shortStates={running:'运行中',waiting:'等待',completed:'已结束',blocked:'受阻',queued:'待开始',submitted:'待验收',accepted:'已验收'};
+const shortStates={running:'运行中',waiting:'等待',completed:'已结束',blocked:'受阻',failed:'失败',error:'异常',queued:'待开始',submitted:'待验收',accepted:'已验收'};
 const markers={accepted:'✓',submitted:'◌',running:'◔',blocked:'!',queued:'·'};
-const data=scenario();
-const runKey=data.meta.code,hasSharedBoard=data.roles.some(r=>r.runtime==='Antigravity');
+const data=fleetScenario();
+const runKey=data.meta.code;
 let selected=null,showTasks=false,query='',rendering=false;
 let camera={x:0,y:0,scale:1},cameraTarget=null,cameraFrame=null,savedCamera=null,graph=null,pending='fit',layoutFrame=null,layoutAnimation=null,drag=null,ignoreClick=false,renameRole=null;
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
-const iconPaths={search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',tasks:'<path d="m3 6 2 2 3-4M11 6h10M3 13h5M11 13h10M3 20h5M11 20h10"/>',chart:'<path d="M3 3v18h18M6 15l4-5 4 3 6-8"/>',fit:'<path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/>',book:'<path d="M12 5c-3-2-7-2-10 0v15c3-2 7-2 10 0 3-2 7-2 10 0V5c-3-2-7-2-10 0Zm0 0v15"/>',layers:'<path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',minus:'<path d="M5 12h14"/>',plus:'<path d="M5 12h14M12 5v14"/>',reset:'<path d="m6 6 12 12M18 6 6 18"/>',grip:'<path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" stroke-width="3"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'};
+const iconPaths={machine:'<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8M12 16v5M7 7h.01"/>',alert:'<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5M12 17h.01"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',tasks:'<path d="m3 6 2 2 3-4M11 6h10M3 13h5M11 13h10M3 20h5M11 20h10"/>',chart:'<path d="M3 3v18h18M6 15l4-5 4 3 6-8"/>',fit:'<path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/>',book:'<path d="M12 5c-3-2-7-2-10 0v15c3-2 7-2 10 0 3-2 7-2 10 0V5c-3-2-7-2-10 0Zm0 0v15"/>',layers:'<path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',minus:'<path d="M5 12h14"/>',plus:'<path d="M5 12h14M12 5v14"/>',reset:'<path d="m6 6 12 12M18 6 6 18"/>',grip:'<path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" stroke-width="3"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'};
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]||''}</svg>`;
-const palette={lead:{accent:'#886024',line:'#D8B36B'},research:{accent:'#5E7041',line:'#B4C68A'},build:{accent:'#35529B',line:'#8EADF1'},test:{accent:'#2E756D',line:'#7BC5B8'},verify:{accent:'#A64E40',line:'#E79D88'},deliver:{accent:'#785574',line:'#C6A4C4'}};
+const palette={lead:{accent:'#886024',line:'#D8B36B'},research:{accent:'#5E7041',line:'#B4C68A'},build:{accent:'#35529B',line:'#8EADF1'},test:{accent:'#2E756D',line:'#7BC5B8'},verify:{accent:'#685B86',line:'#B9ADD8'},deliver:{accent:'#785574',line:'#C6A4C4'}};
 let searchOpen=false,metricsOpen=true,chartSelection=null;
 let timeSeries=metricSeries(data),chartPosition=null,chartDrag=null,chartDragFrame=null;
 
 const openTasks=new Set(),openEvidence=new Set();
 let aliases={};try{const value=JSON.parse(localStorage.getItem('agent-dashboard-role-names')||'{}');if(value&&typeof value==='object'&&!Array.isArray(value))aliases=Object.fromEntries(Object.entries(value).filter(([k,v])=>typeof v==='string'&&v.length<=32));}catch{}
+const roleColor=id=>palette[data.roles.find(r=>r.id===id)?.kind]||palette.build;
+const roleMachine=id=>data.machines.find(m=>m.id===data.roles.find(r=>r.id===id)?.machine_id);
+const roleCluster=id=>data.clusters.find(c=>c.id===data.roles.find(r=>r.id===id)?.cluster_id);
 const roleName=id=>aliases[runKey+':'+id]||aliases[data.mode+':'+id]||data.roles.find(r=>r.id===id)?.name||id;
 const stateDot=state=>`<span class="node-state ${h(state)}">${h(shortStates[state]||state)}</span>`;
 const announce=text=>{$('announcement').textContent=text;};
 const isRelated=id=>!selected||id===selected||data.edges.some(e=>(e.from===selected&&e.to===id)||(e.to===selected&&e.from===id));
-function matches(id){return !query||[roleName(id),id,...data.agents.filter(a=>a.role_id===id).flatMap(a=>[a.alias,a.id]),...data.tasks.filter(t=>t.role===id).flatMap(t=>[t.id,t.name])].some(t=>t.toLowerCase().includes(query));}
+function matches(id){return !query||[roleName(id),id,roleMachine(id)?.name||'',roleCluster(id)?.name||'',roleCluster(id)?.run_id||'',...data.agents.filter(a=>a.role_id===id).flatMap(a=>[a.alias,a.id]),...data.tasks.filter(t=>t.role===id).flatMap(t=>[t.id,t.name])].some(t=>t.toLowerCase().includes(query));}
 function render(){
   if(selected&&!data.roles.some(r=>r.id===selected))selected=null;
   $('run-code').textContent=data.meta.code;
-  $('graph-count').textContent=`${data.roles.length} 角色 / ${data.agents.length} 实例`;
-  const s=summary(data),tp=throughput(data,1);
-  $('run-summary').innerHTML=`<span title="已验收 ${s.accepted} / ${s.tasks}" aria-label="已验收 ${s.accepted} / ${s.tasks}">${icon('check')}<strong>${s.accepted}/${s.tasks}</strong></span><span class="status-summary" title="${s.active} 个运行实例" aria-label="${s.active} 个运行实例"><i class="tiny-dot"></i><strong>${s.active}</strong></span><span><strong>${tp.partial?'≥ ':''}${tp.tps.toFixed(0)}</strong>tok/s</span><span class="budget-summary" title="预算 ${money(data.budget)}；${s.unknownCost} 条未计价调用"><strong>${s.unknownCost?'≥ ':''}${money(s.cost)}</strong>USD</span>${s.blocked?`<button class="warning" data-open-role="${data.tasks.find(t=>t.state==='blocked')?.role||data.roles[0].id}">${s.blocked} 受阻</button>`:''}`;
+  $('graph-count').textContent=`${data.machines.length} 机器 / ${data.clusters.length} 集群 / ${data.roles.length} 角色 / ${data.agents.length} 实例`;
+  const s=summary(data),tp=throughput(data,1),issues=data.roles.filter(roleHasIssue);
+  $('run-summary').innerHTML=`<span class="machine-summary" title="${data.machines.length} 台模拟机器 / ${data.clusters.length} 个集群" aria-label="${data.machines.length} 台机器，${data.clusters.length} 个集群">${icon('machine')}<strong>${data.machines.length}</strong></span><span title="已验收 ${s.accepted} / ${s.tasks}" aria-label="已验收 ${s.accepted} / ${s.tasks}">${icon('check')}<strong>${s.accepted}/${s.tasks}</strong></span><span class="status-summary" title="${s.active} 个运行实例" aria-label="${s.active} 个运行实例"><i class="tiny-dot"></i><strong>${s.active}</strong></span><span><strong>${tp.partial?'≥ ':''}${tp.tps.toFixed(0)}</strong>tok/s</span><span class="budget-summary" title="预算 ${money(data.budget)}；${s.unknownCost} 条未计价调用"><strong>${s.unknownCost?'≥ ':''}${money(s.cost)}</strong>USD</span>${issues.length?`<button class="warning" data-open-role="${issues[0].id}">${issues.length} 告警</button>`:''}`;
   const taskLabel=showTasks?'隐藏任务':'显示任务';$('toggle-tasks').setAttribute('aria-pressed',showTasks);$('toggle-tasks').setAttribute('aria-label',taskLabel);$('toggle-tasks').title=taskLabel;
-  $('edge-lens').hidden=true;renderNodes();renderChart();
+  $('edge-lens').hidden=true;renderGroups();renderNodes();renderChart();
+}
+function renderGroups(){
+  $('machine-groups').innerHTML=data.machines.map(m=>{
+    const ss=scopeSummary(data,{machineId:m.id});
+    return `<section class="machine-frame ${m.status==='online'?'':'machine-offline'}" data-machine-id="${m.id}" aria-label="${h(m.name)} 机器"><button class="machine-heading" data-focus-machine="${m.id}" title="定位机器 · ${ss.accepted}/${ss.tasks} 验收 · 已计价 ${money(ss.cost)}" aria-label="定位机器 ${h(m.name)}">${icon('machine')}<span class="machine-title"><strong>${h(m.name)}</strong><small>${h(m.os)} · ${ss.instances} 实例</small></span><span class="machine-health ${m.status}">${m.status==='online'?'在线':'离线'}</span></button></section>`;
+  }).join('');
+  $('cluster-groups').innerHTML=data.clusters.map(c=>{
+    const ss=scopeSummary(data,{clusterId:c.id}),issues=data.roles.filter(r=>r.cluster_id===c.id&&roleHasIssue(r));
+    return `<section class="cluster-frame" data-cluster-id="${c.id}" aria-label="${h(c.name)} 集群"><div class="cluster-heading"><span><strong>${h(c.name)}</strong><small title="${h(c.runtime)} · ${h(c.run_id)}">${h(c.runtime)}</small></span>${issues.length?`<button class="cluster-alert" data-open-role="${issues[0].id}" aria-label="${h(c.name)} ${issues.length} 个角色告警">${icon('alert')}${issues.length}</button>`:`<span class="cluster-count" title="已验收任务">${ss.accepted}/${ss.tasks}</span>`}</div></section>`;
+  }).join('');
 }
 function taskRows(tasks){
   return tasks.map(t=>`<details class="task-row" data-task-id="${t.id}" ${openTasks.has(t.id)?'open':''}><summary><span class="task-marker ${t.state}" aria-hidden="true">${markers[t.state]||'·'}</span><span class="task-title" title="${h(t.name)}">${h(t.name)}</span><span class="task-state ${t.state}">${h(shortStates[t.state])}</span><span class="task-arrow" aria-hidden="true">›</span></summary><div class="task-body"><p class="task-full-name">${h(t.name)}</p><div class="task-meta">${t.id} · ${t.milestone} · ${t.priority} · 范围 v3</div><p><strong>验收条件</strong> ${h(t.criterion)}</p>${t.blocker&&t.state==='blocked'?`<p class="blocker">${h(t.blocker)}</p>`:''}${t.depends.length?`<div class="dependency-buttons">前置 ${t.depends.map(id=>{const dep=data.tasks.find(x=>x.id===id);return `<button data-jump-task="${id}">${id} · ${h(roleName(dep.role))}</button>`;}).join('')}</div>`:''}${t.evidence&&['accepted','submitted'].includes(t.state)?`<p><button class="inline-action" data-evidence="${t.evidence}">${openEvidence.has(t.evidence)?'收起证据':t.state==='accepted'?'查看验收证据':'查看提交物'}</button></p>${openEvidence.has(t.evidence)?`<pre class="inline-evidence">模拟证据\n${h(evidence[t.evidence].body)}</pre>`:''}`:''}</div></details>`).join('');
@@ -46,11 +59,11 @@ function renderNodes(){
     const s=summary(data,r.id),last=recentRoleCall(data,r.id),as=data.agents.filter(a=>a.role_id===r.id),ts=data.tasks.filter(t=>t.role===r.id),expanded=selected===r.id;
     const tps=last.tps===null?'—':last.tps.toFixed(0);
     const name=roleName(r.id);
-    const head=`<div class="node-head"><span class="node-mark">${r.initial}</span><span class="node-name" title="${h(name)}">${h(name)}</span>${as.length>1?`<span class="node-instance-count" title="${as.length} 个运行实例">×${as.length}</span>`:''}${stateDot(r.state)}</div>`;
-    const normalBody=`<div class="node-current" title="${h(r.task)}">${h(r.task)}</div><div class="node-metrics"><span class="metric-tps" title="最近一次模型调用的生成速率"><small>TPS</small><b>${tps}</b></span><span class="metric-cost"><small>Cost</small><b>${s.unknownCost?'≥ ':''}${money(s.cost)}</b></span><span class="metric-progress"><small>验收</small><b>${s.accepted}/${s.tasks}</b></span></div><div class="node-progress" aria-hidden="true">${ts.map(t=>`<i class="${t.state}"></i>`).join('')}</div>`;
+    const head=`<div class="node-head"><span class="node-mark" title="${h(name)}身份标记">${r.initial}</span><span class="node-name" title="${h(name)}">${h(name)}</span>${as.length>1?`<span class="node-instance-count" title="${as.length} 个运行实例">×${as.length}</span>`:''}${stateDot(r.state)}</div>`;
+    const normalBody=`<div class="node-current ${roleHasIssue(r)?'node-alert':''}" title="${h(r.task)}">${roleHasIssue(r)?icon('alert'):''}${h(r.task)}</div><div class="node-metrics"><span class="metric-tps" title="最近一次模型调用的生成速率"><small>TPS</small><b>${tps}</b></span><span class="metric-cost"><small>Cost</small><b>${s.unknownCost?'≥ ':''}${money(s.cost)}</b></span><span class="metric-progress"><small>验收</small><b>${s.accepted}/${s.tasks}</b></span></div><div class="node-progress" aria-hidden="true">${ts.map(t=>`<i class="${t.state}"></i>`).join('')}</div>`;
     const compactBody=showTasks?normalBody.slice(normalBody.indexOf('<div class="node-metrics">'),normalBody.indexOf('<div class="node-progress"')):normalBody;
     const taskOverview=showTasks&&!expanded?`<div class="overview-tasks">${ts.map(t=>`<button class="overview-task" data-jump-task="${t.id}" aria-label="${h(t.id+' '+t.name+'，'+shortStates[t.state])}"><span class="task-marker ${t.state}">${markers[t.state]||'·'}</span><span class="task-title" title="${h(t.name)}">${h(t.name)}</span><span class="task-state ${t.state}">${shortStates[t.state]}</span></button>`).join('')}</div>`:'';
-    return `<article class="flow-node state-${r.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${isRelated(r.id)?'':'unrelated'} ${matches(r.id)?'':'search-miss'}" data-role-id="${r.id}" style="--role-accent:${palette[r.id].accent};--role-line:${palette[r.id].line}" aria-label="${h(name)}角色"><button class="node-trigger" data-open-role="${r.id}" aria-expanded="${expanded}" aria-label="${expanded?'收起':'展开'}${h(name)}节点">${head}${expanded?`<div class="node-meta">${h(r.runtime)} · ${as.length} 实例</div>`:compactBody}</button>${expanded?`<button class="node-close" data-close-node aria-label="收起${h(name)}节点详情">×</button><div class="node-inline"><div class="node-facts"><div class="node-fact"><label>生成 TPS</label><span class="node-value"><strong>${tps}</strong><em>tok/s</em></span></div><div class="node-fact"><label>已计价费用</label><span class="node-value"><strong>${s.unknownCost?'≥ ':''}${money(s.cost)}</strong></span></div><div class="node-fact"><label>已验收任务</label><span class="node-value"><strong>${s.accepted}</strong><em>/ ${s.tasks}</em></span></div></div>${s.unknownUsage?'<div class="node-note warning">远端另有 1 次调用用量未知；费用为已知小计。</div>':''}<section class="node-section section-tasks"><h3 class="node-section-title">任务与状态<span class="section-count">${ts.length}</span></h3>${taskRows(ts)}</section><section class="node-section section-instances"><h3 class="node-section-title">运行实例<span class="section-count">${as.length}</span></h3>${as.map(a=>`<div class="instance-line"><span>${h(a.alias)}</span>${stateDot(a.state)}</div><span class="instance-id">${h(a.id)} · ${h(a.model)}${a.parent_id?' · 上级 '+h(data.agents.find(x=>x.id===a.parent_id)?.alias):hasSharedBoard?' · swarm/demo':' · 独立实例'}</span>`).join('')}</section><section class="node-section section-usage"><h3 class="node-section-title">职责与用量<button class="node-rename" data-rename="${r.id}">重命名</button></h3>${renameRole===r.id?`<form class="node-rename-form" data-rename-role="${r.id}"><input name="roleName" aria-label="角色名称" value="${h(name)}" maxlength="32" required><button type="submit">保存</button></form>`:''}<p class="node-note" style="padding:0;background:none">${h(r.brief)}</p><div class="node-meta">输入 ${compact(s.input)} · 输出 ${compact(s.output)} · 缓存读取 ${compact(s.cache)}${last.ttft!==null?' · TTFT '+last.ttft.toFixed(1)+'s':''}</div></section></div>`:taskOverview}</article>`;
+    return `<article class="flow-node state-${r.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${isRelated(r.id)?'':'unrelated'} ${matches(r.id)?'':'search-miss'}" data-role-id="${r.id}" style="--role-accent:${roleColor(r.id).accent};--role-line:${roleColor(r.id).line}" aria-label="${h(name)}角色"><button class="node-trigger" data-open-role="${r.id}" aria-expanded="${expanded}" aria-label="${expanded?'收起':'展开'}${h(name)}节点">${head}${expanded?`<div class="node-meta">${h(roleMachine(r.id).name)} · ${h(roleCluster(r.id).name)} · ${as.length} 实例</div>`:compactBody}</button>${expanded?`<button class="node-close" data-close-node aria-label="收起${h(name)}节点详情">×</button><div class="node-inline">${roleHasIssue(r)?`<div class="node-alert expanded-alert">${icon('alert')}<span>${h(ts.find(t=>t.state==='blocked')?.blocker||r.task)}</span></div>`:''}<div class="node-facts"><div class="node-fact"><label>生成 TPS</label><span class="node-value"><strong>${tps}</strong><em>tok/s</em></span></div><div class="node-fact"><label>已计价费用</label><span class="node-value"><strong>${s.unknownCost?'≥ ':''}${money(s.cost)}</strong></span></div><div class="node-fact"><label>已验收任务</label><span class="node-value"><strong>${s.accepted}</strong><em>/ ${s.tasks}</em></span></div></div>${s.unknownUsage?'<div class="node-note warning">远端另有 1 次调用用量未知；费用为已知小计。</div>':''}<section class="node-section section-tasks"><h3 class="node-section-title">任务与状态<span class="section-count">${ts.length}</span></h3>${taskRows(ts)}</section><section class="node-section section-instances"><h3 class="node-section-title">运行实例<span class="section-count">${as.length}</span></h3>${as.map(a=>`<div class="instance-line"><span>${h(a.alias)}</span>${stateDot(a.state)}</div><span class="instance-id">${h(a.id)} · ${h(roleMachine(r.id).name)} · ${h(a.model)}${a.parent_id?' · 上级 '+h(data.agents.find(x=>x.id===a.parent_id)?.alias):r.runtime==='Antigravity'?' · 共享看板':' · 独立实例'}</span>`).join('')}</section><section class="node-section section-usage"><h3 class="node-section-title">职责与用量<button class="node-rename" data-rename="${r.id}">重命名</button></h3>${renameRole===r.id?`<form class="node-rename-form" data-rename-role="${r.id}"><input name="roleName" aria-label="角色名称" value="${h(name)}" maxlength="32" required><button type="submit">保存</button></form>`:''}<p class="node-note" style="padding:0;background:none">${h(r.brief)}</p><div class="node-meta">输入 ${compact(s.input)} · 输出 ${compact(s.output)} · 缓存读取 ${compact(s.cache)}${last.ttft!==null?' · TTFT '+last.ttft.toFixed(1)+'s':''}</div></section></div>`:taskOverview}</article>`;
   }).join('');
   const template=document.createElement('template');template.innerHTML=markup;
   const existing=new Map([...$('nodes').children].map(n=>[n.dataset.roleId,n]));
@@ -58,7 +71,7 @@ function renderNodes(){
     let node=existing.get(fresh.dataset.roleId);
     if(!node){node=fresh;$('nodes').append(node);}
     else{
-      existing.delete(fresh.dataset.roleId);node.className=fresh.className;node.style.setProperty('--role-accent',palette[fresh.dataset.roleId].accent);node.style.setProperty('--role-line',palette[fresh.dataset.roleId].line);node.setAttribute('aria-label',fresh.getAttribute('aria-label'));
+      existing.delete(fresh.dataset.roleId);node.className=fresh.className;node.style.setProperty('--role-accent',roleColor(fresh.dataset.roleId).accent);node.style.setProperty('--role-line',roleColor(fresh.dataset.roleId).line);node.setAttribute('aria-label',fresh.getAttribute('aria-label'));
       if(node.innerHTML!==fresh.innerHTML){
         const trigger=node.querySelector('.node-trigger'),nextTrigger=fresh.querySelector('.node-trigger');
         const hadFocus=node.contains(document.activeElement);
@@ -89,9 +102,10 @@ function performLayout(){
   nodes.forEach(n=>{n.style.width='';n.style.height='';});
   nodes.forEach(n=>{sizes[n.dataset.roleId]={width:n.offsetWidth,height:n.offsetHeight};});
   if(data.roles.some(r=>!sizes[r.id]))return;
-  const next=layoutRoles(data.roles,sizes,showTasks?24:58),wasReady=!!graph;
+  const next=layoutFleet(data,sizes,showTasks?24:36),wasReady=!!graph;
   let nextCamera=camera;
-  if(pending==='fit')nextCamera=fittedCamera(next);
+  if(pending?.startsWith('machine:'))nextCamera=machineCamera(pending.slice(8),next);
+  else if(pending==='fit')nextCamera=fittedCamera(next);
   else if(pending==='restore'&&savedCamera){nextCamera={...savedCamera};savedCamera=null;}
   else if(pending==='reveal'&&selected)nextCamera=revealedCamera(selected,next);
   pending=null;animateLayout(next);moveCamera(nextCamera,wasReady?240:0);
@@ -103,8 +117,12 @@ function paintLayout(layout,sizing=false){
     node.style.left='0';node.style.top='0';node.style.transform=`translate3d(${p.x}px,${p.y}px,0)`;
     node.style.width=sizing?p.width+'px':'';node.style.height=sizing?p.height+'px':'';
   }
-  const group=$('swarm-group');group.hidden=!hasSharedBoard;
-  if(hasSharedBoard){const workers=data.roles.filter(r=>r.id!=='lead').map(r=>layout.positions[r.id]),left=Math.min(...workers.map(p=>p.x))-22,top=Math.min(...workers.map(p=>p.y))-28,right=Math.max(...workers.map(p=>p.x+p.width))+22,bottom=Math.max(...workers.map(p=>p.y+p.height))+40;Object.assign(group.style,{left:left+'px',top:top+'px',width:right-left+'px',height:bottom-top+'px'});}
+  for(const [kind,rects] of [['machine',layout.machines],['cluster',layout.clusters]]){
+    for(const [id,p] of Object.entries(rects)){
+      const element=document.querySelector(`[data-${kind}-id="${id}"]`);
+      Object.assign(element.style,{transform:`translate3d(${p.x}px,${p.y}px,0)`,width:p.width+'px',height:p.height+'px'});
+    }
+  }
   drawEdges();
 }
 function animateLayout(next){
@@ -120,27 +138,45 @@ function animateLayout(next){
 }
 function drawEdges(){
   if(!graph)return;const layers=new Set([...document.querySelectorAll('[data-layer]:checked')].map(x=>x.dataset.layer));
-  const svgBase='<title>角色协作关系</title><desc>实线从属、虚线通信、点线任务依赖；灰色待移交为计划关系。点击连线标签可展开。</desc><defs><marker id="end" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto"><path d="M0 0L5 2.5L0 5" fill="#6c819e"/></marker></defs>';
-  if(!$('edges').querySelector('defs')){$('edges').innerHTML=svgBase;const defs=$('edges').querySelector('defs');for(const [id,color] of Object.entries(palette)){const marker=document.createElementNS('http://www.w3.org/2000/svg','marker');for(const [k,v] of Object.entries({id:'end-'+id,markerWidth:6,markerHeight:6,refX:5,refY:3,orient:'auto'}))marker.setAttribute(k,v);const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d','M0 0L6 3L0 6');shape.setAttribute('fill',color.line);marker.append(shape);defs.append(marker);}}
+  if(!$('edges').querySelector('defs'))$('edges').innerHTML='<title>机器与角色协作关系</title><desc>实线从属、虚线通信、点线任务依赖；跨机关系带机器标记。</desc><defs><marker id="end" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6" fill="context-stroke"/></marker></defs>';
   const visible=new Set();
   data.edges.forEach((e,index)=>{
     if(!layers.has(e.kind))return;const a=graph.positions[e.from],b=graph.positions[e.to];if(!a||!b)return;
-    const vertical=Math.abs(a.x-b.x)<10;let x1,y1,x2,y2,path;
-    if(vertical){x1=a.x+a.width/2;x2=b.x+b.width/2;const down=b.y>a.y;y1=down?a.y+a.height:a.y;y2=down?b.y:b.y+b.height;path=`M${x1},${y1} C${x1},${(y1+y2)/2} ${x2},${(y1+y2)/2} ${x2},${y2}`;}
-    else {const right=b.x>a.x;x1=right?a.x+a.width:a.x;x2=right?b.x:b.x+b.width;y1=a.y+a.height*(e.feedback ? 0.8 : 0.5);y2=b.y+b.height*(e.feedback ? 0.25 : 0.5);const bend=Math.max(45,Math.abs(x2-x1)*.5)*(right?1:-1);path=`M${x1},${y1} C${x1+bend},${y1} ${x2-bend},${y2} ${x2},${y2}`;}
+    const fromRole=data.roles.find(r=>r.id===e.from),toRole=data.roles.find(r=>r.id===e.to),cross=fromRole.machine_id!==toRole.machine_id;
+    const am=graph.machines[fromRole.machine_id],bm=graph.machines[toRole.machine_id];
+    let x1,y1,x2,y2,path,lx,ly;
+    if(cross){
+      const right=bm.x>am.x;
+      x1=right?a.x+a.width:a.x;y1=a.y+a.height/2;x2=right?b.x:b.x+b.width;y2=b.y+b.height/2;
+      const fromLane=right?am.x+am.width+26:am.x-26,toLane=right?bm.x-26:bm.x+bm.width+26;
+      const adjacent=Math.abs(data.machines.findIndex(m=>m.id===fromRole.machine_id)-data.machines.findIndex(m=>m.id===toRole.machine_id))===1;
+      if(adjacent){
+        const lane=(fromLane+toLane)/2;
+        path=`M${x1},${y1} C${lane},${y1} ${lane},${y2} ${x2},${y2}`;
+        lx=lane;ly=(y1+y2)/2-12;
+      }else{
+        const laneY=Math.max(...Object.values(graph.machines).map(m=>m.y+m.height))+32+(e.feedback?34:0);
+        path=`M${x1},${y1} H${fromLane} V${laneY-12} Q${fromLane},${laneY} ${fromLane+(right?12:-12)},${laneY} H${toLane-(right?12:-12)} Q${toLane},${laneY} ${toLane},${laneY-12} V${y2} H${x2}`;
+        lx=(fromLane+toLane)/2;ly=laneY;
+      }
+    }else{
+      const down=b.y>a.y,between=data.roles.some(r=>r.machine_id===fromRole.machine_id&&r.id!==e.from&&r.id!==e.to&&graph.positions[r.id].y>Math.min(a.y,b.y)&&graph.positions[r.id].y<Math.max(a.y,b.y));
+      if(between||e.feedback){x1=a.x+a.width;y1=a.y+a.height/2;x2=b.x+b.width;y2=b.y+b.height/2;const lane=am.x+am.width-24;path=`M${x1},${y1} C${lane},${y1} ${lane},${y2} ${x2},${y2}`;lx=lane-6;ly=(y1+y2)/2;}
+      else{x1=a.x+a.width/2;y1=down?a.y+a.height:a.y;x2=b.x+b.width/2;y2=down?b.y:b.y+b.height;path=`M${x1},${y1} C${x1},${(y1+y2)/2} ${x2},${(y1+y2)/2} ${x2},${y2}`;lx=(x1+x2)/2+35;ly=(y1+y2)/2;}
+    }
+    const line=e.planned?'#A59E8A':e.feedback?'#D8B36B':cross?'#8BCBC0':e.kind==='message'?'#9BB9D6':e.kind==='dependency'?'#B3A7C4':'#B6BEA6';
     const related=selected&&(e.from===selected||e.to===selected),dim=(selected&&!related)||(query&&(!matches(e.from)||!matches(e.to)));
-    const cls=`${e.kind==='message'?'communication':e.kind==='dependency'?'dependency':''} ${e.feedback?'feedback':''} ${e.planned?'planned':''} ${related?'related':''} ${dim?'dim':''}`;
+    const cls=`${e.kind==='message'?'communication':e.kind==='dependency'?'dependency':''} ${e.feedback?'feedback':''} ${cross?'cross-machine':''} ${e.planned?'planned':''} ${related?'related':''} ${dim?'dim':''}`;
     visible.add(String(index));
     let mark=$('edges').querySelector(`[data-edge-path="${index}"]`);
     if(!mark){mark=document.createElementNS('http://www.w3.org/2000/svg','path');mark.dataset.edgePath=index;mark.setAttribute('marker-end','url(#end)');$('edges').append(mark);}
-    mark.setAttribute('class','edge-path '+cls);mark.setAttribute('d',path);mark.style.stroke=e.planned?'#B6AA91':palette[e.from].line;mark.setAttribute('marker-end','url(#end-'+e.from+')');
-    let lx=(x1+x2)/2,ly=(y1+y2)/2;if(e.feedback)ly+=22;else if(!vertical)ly-=9;if(vertical)lx+=31;
+    mark.setAttribute('class','edge-path '+cls);mark.setAttribute('d',path);mark.style.stroke=line;mark.setAttribute('marker-end','url(#end)');
     const label=e.kind==='dependency'?e.label:e.planned?'待移交':e.kind==='delegates'?'委派':e.label.replace('提交 · ','提交 ').replace('测试 · ','测试 ').replace('返工 · ','返工 ');
     let badge=$('edge-labels').querySelector(`[data-edge="${index}"]`);
     if(!badge){badge=document.createElement('button');badge.dataset.edge=index;$('edge-labels').append(badge);}
-    badge.style.setProperty('--edge-color',palette[e.from].line);
-    badge.className=`edge-label ${related?'related':''} ${dim?'dim':''} ${e.planned?'planned':''}`;
-    badge.style.left=lx+'px';badge.style.top=ly+'px';if(badge.textContent!==label)badge.textContent=label;
+    badge.style.setProperty('--edge-color',line);
+    badge.className=`edge-label ${cross?'cross-machine':''} ${related?'related':''} ${dim?'dim':''} ${e.planned?'planned':''}`;
+    badge.style.left=lx+'px';badge.style.top=ly+'px';const text=(cross?'⇄ ':'')+label;if(badge.textContent!==text)badge.textContent=text;badge.title=cross?roleMachine(e.from).name+' → '+roleMachine(e.to).name:label;
     badge.setAttribute('aria-label',roleName(e.from)+'到'+roleName(e.to)+'：'+label);
   });
   $('edges').querySelectorAll('[data-edge-path]').forEach(el=>{if(!visible.has(el.dataset.edgePath))el.remove();});
@@ -166,15 +202,25 @@ function moveCamera(target,duration=200){
   };
   cameraFrame=requestAnimationFrame(frame);
 }
-function fittedCamera(layout=graph){
-  if(!layout)return {...camera};const v=$('viewport'),ps=Object.values(layout.positions),left=Math.min(...ps.map(p=>p.x)),top=Math.min(...ps.map(p=>p.y)),right=Math.max(...ps.map(p=>p.x+p.width)),bottom=Math.max(...ps.map(p=>p.y+p.height));
-  if(v.clientWidth<760){const p=layout.positions[selected||data.roles[0].id];return {scale:1,x:(v.clientWidth-p.width)/2-p.x,y:125-p.y};}
-  const scale=Math.max(showTasks && !selected ? 0.85 : 0.55,Math.min(1,(v.clientWidth-120)/(right-left),(v.clientHeight-(showTasks?62:95))/(bottom-top)));
+function fittedCamera(layout=graph,overview=false){
+  if(!layout)return {...camera};const v=$('viewport'),ps=Object.values(layout.machines),left=Math.min(...ps.map(p=>p.x)),top=Math.min(...ps.map(p=>p.y)),right=Math.max(...ps.map(p=>p.x+p.width)),bottom=Math.max(...ps.map(p=>p.y+p.height))+80;
+  if(v.clientWidth<760&&!overview){const p=layout.positions[selected||data.roles[0].id];return {scale:1,x:(v.clientWidth-p.width)/2-p.x,y:125-p.y};}
+  const scale=Math.max(.15,Math.min(1,(v.clientWidth-120)/(right-left),(v.clientHeight-(showTasks?62:95))/(bottom-top)));
   return {scale,x:(v.clientWidth-(right-left)*scale)/2-left*scale,y:(v.clientHeight-(bottom-top)*scale)/2-top*scale+14};
 }
-function fitView(){moveCamera(fittedCamera(),240);}
+function machineCamera(id,layout=graph){
+  const p=layout.machines[id],v=$('viewport');if(!p)return camera;
+  const scale=Math.min(1,(v.clientWidth-40)/p.width,(v.clientHeight-90)/p.height);
+  return {scale,x:(v.clientWidth-p.width*scale)/2-p.x*scale,y:60-p.y*scale};
+}
+function focusMachine(id){
+  if(selected){selected=null;renameRole=null;savedCamera=null;pending='machine:'+id;renderNodes();}
+  else moveCamera(machineCamera(id),240);
+}
+function fitView(){moveCamera(fittedCamera(graph,true),240);}
 function revealedCamera(id,layout=graph){
   const p=layout.positions[id],v=$('viewport'),next={...camera};if(!p)return next;
+  const scale=Math.min(1,(v.clientWidth-32)/p.width);if(next.scale<scale){next.scale=scale;next.x=(v.clientWidth-p.width*scale)/2-p.x*scale;next.y=102-p.y*scale;}
   const margin=24,topMargin=102,bottomMargin=50;
   const left=p.x*next.scale+next.x,right=(p.x+p.width)*next.scale+next.x,top=p.y*next.scale+next.y,bottom=(p.y+p.height)*next.scale+next.y;
   if(right>v.clientWidth-margin)next.x-=right-v.clientWidth+margin;if(left<margin)next.x+=margin-left;
@@ -182,7 +228,7 @@ function revealedCamera(id,layout=graph){
   return next;
 }
 function revealRole(id){moveCamera(revealedCamera(id),200);}
-function zoom(factor,duration=180){const v=$('viewport'),base=cameraTarget||camera,cx=v.clientWidth/2,cy=v.clientHeight/2,newScale=Math.max(.45,Math.min(1.7,base.scale*factor)),ratio=newScale/base.scale;moveCamera({x:cx-(cx-base.x)*ratio,y:cy-(cy-base.y)*ratio,scale:newScale},duration);}
+function zoom(factor,duration=180){const v=$('viewport'),base=cameraTarget||camera,cx=v.clientWidth/2,cy=v.clientHeight/2,newScale=Math.max(.15,Math.min(1.7,base.scale*factor)),ratio=newScale/base.scale;moveCamera({x:cx-(cx-base.x)*ratio,y:cy-(cy-base.y)*ratio,scale:newScale},duration);}
 function openRole(id,taskId=null,toggle=false){
   if(!data.roles.some(r=>r.id===id))return;
   if(selected===id&&!taskId&&toggle){closeRole();return;}
@@ -196,7 +242,7 @@ function showEdge(index){
   const lens=$('edge-lens'),r=label.getBoundingClientRect(),v=$('viewport').getBoundingClientRect();
   const names={delegates:'实例从属 / 委派',message:e.handoff?'控制权移交':'消息通信',dependency:'任务依赖的角色级投影'};
   const explanation=e.kind==='delegates'?'实例委派关系。':e.kind==='dependency'?'关联任务的前置依赖。':e.planned?'这条关系尚未发生：等待前置验收后移交，不计为已执行通信。':'角色间的通信摘要。';
-  lens.innerHTML=`<button class="node-close" data-close-edge aria-label="关闭关系详情">×</button><div class="edge-kind">${h(names[e.kind])}</div><h2>${h(roleName(e.from))} → ${h(roleName(e.to))}</h2><p>${h(e.label)}</p><p>${explanation}</p><button class="inline-action" data-open-role="${e.to}">展开${h(roleName(e.to))}节点</button>${e.kind==='dependency'?`<button class="inline-action" data-jump-task="${e.label.split(' → ').at(-1)}">展开依赖任务</button>`:''}`;
+  lens.innerHTML=`<button class="node-close" data-close-edge aria-label="关闭关系详情">×</button><div class="edge-kind">${h(names[e.kind])}</div><h2>${h(roleName(e.from))} → ${h(roleName(e.to))}</h2><p>${h(e.label)}</p><p>${explanation}</p><p>${h(roleMachine(e.from).name)} / ${h(roleCluster(e.from).name)} → ${h(roleMachine(e.to).name)} / ${h(roleCluster(e.to).name)}</p><button class="inline-action" data-open-role="${e.to}">展开${h(roleName(e.to))}节点</button>${e.kind==='dependency'?`<button class="inline-action" data-jump-task="${e.label.split(' → ').at(-1)}">展开依赖任务</button>`:''}`;
   lens.hidden=false;lens.style.left=Math.max(16,Math.min(v.width-lens.offsetWidth-16,r.left-v.left+r.width/2-lens.offsetWidth/2))+'px';lens.style.top=Math.max(104,Math.min(v.height-lens.offsetHeight-48,r.top-v.top+24))+'px';
 }
 const nodeObserver=new ResizeObserver(()=>{if(!layoutAnimation)scheduleLayout();});
@@ -204,6 +250,7 @@ document.addEventListener('click',event=>{
   const taskSummary=event.target.closest('.task-row > summary');
   if(taskSummary){event.preventDefault();const row=taskSummary.parentElement;row.open=!row.open;row.open?openTasks.add(row.dataset.taskId):openTasks.delete(row.dataset.taskId);if(row.open&&!reduceMotion.matches)row.querySelector('.task-body').animate([{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'translateY(0)'}],{duration:160,easing:'ease-out'});scheduleLayout();return;}
   const b=event.target.closest('button');if(!b)return;
+  if(b.dataset.focusMachine)focusMachine(b.dataset.focusMachine);
   if(b.dataset.openRole)openRole(b.dataset.openRole,null,b.classList.contains('node-trigger'));
   if(b.hasAttribute('data-close-node'))closeRole();
   if(b.dataset.jumpTask){const t=data.tasks.find(t=>t.id===b.dataset.jumpTask);if(t)openRole(t.role,t.id);}
@@ -249,7 +296,7 @@ function updateChartReadout(index=chartSelection){
   const tps=point?point.tps:samples.length?samples.reduce((n,b)=>n+b.tokens,0)/(samples.length*60):null;
   const unpriced=point?point.unpriced:timeSeries.reduce((n,b)=>n+b.unpriced,0),cost=point?point.knownCost:timeSeries.reduce((n,b)=>n+b.knownCost,0);
   $('chart-tps').textContent=tps===null?'—':(point?.partial||!point&&samples.some(b=>b.partial)?'≥ ':'')+tps.toFixed(1);
-  $('chart-tps').closest('.chart-key').title=point?(tps===null?'该分钟没有 TPS 采集记录':'该分钟已观测输出吞吐'):`已采集 ${samples.length} / ${timeSeries.length} 分钟的平均吞吐；未知分钟不补零`;
+  $('chart-tps').closest('.chart-key').title=point?(tps===null?'该分钟没有 TPS 采集记录':'该分钟已观测输出吞吐'):`全部机器：已采集 ${samples.length} / ${timeSeries.length} 分钟的平均吞吐；未知分钟不补零`;
   $('chart-cost').textContent=point&&unpriced?'—':(unpriced?'≥ ':'')+money(cost);
   $('chart-cost-unit').textContent=point?'/min':'/'+timeSeries.length+'m';
   $('chart-time').textContent=point?point.time:timeSeries[0].time+'–'+timeSeries.at(-1).time;
@@ -281,7 +328,7 @@ function positionChart(position=chartPosition){
   if(!metricsOpen)return;
   const dock=$('metrics-dock'),host=dock.parentElement,pad=12;
   const maxX=Math.max(pad,host.clientWidth-dock.offsetWidth-pad),maxY=Math.max(pad,host.clientHeight-dock.offsetHeight-pad);
-  chartPosition={x:Math.max(pad,Math.min(maxX,position?.x??24)),y:Math.max(pad,Math.min(maxY,position?.y??maxY-12))};
+  chartPosition={x:Math.max(pad,Math.min(maxX,position?.x??maxX-12)),y:Math.max(pad,Math.min(maxY,position?.y??maxY-12))};
   dock.style.transform=`translate3d(${chartPosition.x}px,${chartPosition.y}px,0)`;
 }
 function saveChartPosition(){try{localStorage.setItem('agent-dashboard-chart-position',JSON.stringify(chartPosition));}catch{}}

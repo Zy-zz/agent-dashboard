@@ -1,12 +1,12 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>通用 Agent Dashboard · 调研与功能定义</title><link rel="stylesheet" href="design.css"></head><body><main class="document">
-<nav class="document-nav" aria-label="文档导航"><a href="index.html">返回交互原型</a><span class="muted">设计稿 v0.5 · 2026-11-26 · 当前为设计提案</span></nav>
+<nav class="document-nav" aria-label="文档导航"><a href="index.html">返回交互原型</a><span class="muted">设计稿 v0.6 · 2026-11-26 · 当前为设计提案</span></nav>
 <h1>通用 Agent Dashboard</h1><p class="lead">从“一个项目的进度页面”扩展为“任意 AI 任务的运行工作台”。以角色协作图连接目标、执行实例、任务、成本与完成证据，让使用者回答：谁在做什么、为什么卡住、花了多少、结果是否可信。</p>
 <div class="toc"><a href="#palette-v04">时间图与色彩</a><a href="#canvas-v02">画布优先交互</a><a href="#research">调研结论</a><a href="#principles">基本原理</a><a href="#model">核心模型</a><a href="#features">功能范围</a><a href="#graph">图的语义</a><a href="#metrics">指标口径</a><a href="#contract">接入契约</a><a href="#decisions">已确定与待定</a><a href="#sources">来源与术语</a></div>
 <div class="callout">核心设计决定：一个节点代表一个<strong>角色</strong>，展开后是一个或多个<strong>运行实例</strong>。从属、消息和任务依赖独立建模。A2A 是通信协议，Swarm 是协作方式；两者与主从关系可以组合，不作为互斥的数据类型。</div>
 
 <h2 id="canvas-v02">画布优先：当前运行与就地展开</h2><p>本次迭代明确采用画布优先：节点默认保留状态、最近生成 TPS、费用与验收进度；一次点击就地展开任务列表、任务状态和运行实例。继续点任务可查看完整名称、验收条件、优先级、里程碑、依赖与证据；全程留在关系图里。</p><p>“显示任务”一次展开所有角色的任务摘要。关系边可点选查看委派、通信、依赖或计划移交。展开后的指标行保持在节点顶部，任务滚动时仍能看见 TPS 和费用。Escape 收起详情；搜索角色、任务或实例后按 Enter 定位并展开；F 适应画布。</p><p>视觉参考 <a href="https://usemagpie.ai/zh/#routing">Magpie 的路由画布</a>：克制边框、沿流向排布、把关键信息放在路径和节点上。交互参考 <a href="https://reactflow.dev/examples/nodes/node-toolbar">React Flow Node Toolbar</a> 与 <a href="https://reactflow.dev/examples/grouping/sub-flows">Sub Flow</a> 的节点上下文和分组方式。本原型直接使用原生 HTML、CSS、SVG 与 JavaScript 实现，没有引入 React Flow 依赖。</p>
 <p><strong>当前产品约定：</strong>协作模式由运行数据体现，不让用户手动选择“单 Agent / A2A / Swarm”。本版只展示当前状态，不提供回放。节点展开和收起时用同一段过渡同步更新节点尺寸、位置和连线；未变化节点保留 DOM，降低重复渲染。画布定位和缩放使用短缓动，拖拽按显示帧更新以保持跟手；系统要求减少动态效果时直接完成状态切换。</p>
-<h2 id="palette-v04">时间图、图标与色彩</h2><p>角色使用完整的深色标题区，TPS、费用和验收使用一致的蓝、赭黄、绿指标格。任务以独立行与语义状态标签区分，运行实例和职责区使用不同底色。移除覆盖卡片的左侧伪元素色条，以外框统一裁切；吸顶指标区与滚动内容共享边界，展开时不再产生左侧错位。</p><p>配色参考 <a href="https://www.rijksmuseum.nl/en/collection/object/The-Milkmaid--42dd0e658c2979aec8e144d2357c55c0">维米尔《倒牛奶的女仆》</a>的群青、赭黄与暖白关系，并按界面可读性调整；色值为本工作台的设计选择。深底与浅色节点形成明确明暗对比，再用赭黄、橄榄绿、群青、灰绿、赭红和灰紫区分角色。连线使用对应角色的亮色版本，保留线型表达关系类型。</p><p>时间图改为画布上的可拖动浮窗，支持键盘方向键移动，位置在本地保存，缩放窗口后保持在可见范围。两条轨道共用时间轴，上方为已采集吞吐（TPS），下方为每分钟已计价费用。范围可选最近 5 分钟、15 分钟、全程及自定义起止时间；这是指标筛选，不改变当前任务状态。选中时间点查看该分钟的值；未计价调用显示菱形与未知值。范围汇总仅计算所选分钟的费用，TPS 为所选范围内已采集分钟的平均值；缺失历史不补零、不绘制假曲线，采集覆盖可悬停查看。</p><p>费用时间桶从唯一调用与完成时间汇总；示例时间戳和用量仍为模拟数据。项目大标题、左下角说明已移除。搜索、任务总览、时间图、适应画布、图层和设计说明使用图标入口，操作名由悬停提示和无障碍标签提供。</p>
+<h2 id="palette-v04">时间图、图标与色彩</h2><p>角色身份颜色仅用于小徽标，节点标题和主体使用中性色；受阻、失败和异常节点统一使用红色边框、警示底色、图标与文字，且不会因选中无关节点而淡化。TPS、费用和验收使用一致的蓝、赭黄、绿指标格。任务以独立行与语义状态标签区分，运行实例和职责区使用不同底色。移除覆盖卡片的左侧伪元素色条，以外框统一裁切；吸顶指标区与滚动内容共享边界，展开时不再产生左侧错位。</p><p>配色参考 <a href="https://www.rijksmuseum.nl/en/collection/object/The-Milkmaid--42dd0e658c2979aec8e144d2357c55c0">维米尔《倒牛奶的女仆》</a>的群青、赭黄与暖白关系，并按界面可读性调整；色值为本工作台的设计选择。深底与浅色节点形成明确明暗对比，再用小型彩色徽标区分角色身份。连线按关系类型使用克制的中性色和线型，跨机关系以青绿色及双向机器标记突出；返工关系使用赭黄，强红色留给告警。</p><p>时间图改为画布上的可拖动浮窗，支持键盘方向键移动，位置在本地保存，缩放窗口后保持在可见范围。两条轨道共用时间轴，上方为已采集吞吐（TPS），下方为每分钟已计价费用。范围可选最近 5 分钟、15 分钟、全程及自定义起止时间；这是指标筛选，不改变当前任务状态。选中时间点查看该分钟的值；未计价调用显示菱形与未知值。范围汇总仅计算所选分钟的费用，TPS 为所选范围内已采集分钟的平均值；缺失历史不补零、不绘制假曲线，采集覆盖可悬停查看。</p><p>费用时间桶从唯一调用与完成时间汇总；示例时间戳和用量仍为模拟数据。项目大标题、左下角说明已移除。搜索、任务总览、时间图、适应画布、图层和设计说明使用图标入口，操作名由悬停提示和无障碍标签提供。</p>
 <h2 id="research">调研结论</h2>
 <p>工作台以运行、角色、执行实例、任务和关系作为通用模型，不绑定单一框架。运行时适配器负责提供观测事件，界面按字段覆盖显示指标；当前仓库使用模拟数据验证展示与交互。</p>
 <p>现有页面的阶段名称、任务说明、角色名称和机器信息直接绑定 Altium 场景。值得保留的已有能力是：已知费用与未计价调用分开、完成响应吞吐与流式生成速度分开、范围内通过与整体目标完成分开。下一步应将项目描述变成可配置数据，同时补上角色图、实例身份、跨运行时关联及数据新鲜度。</p>
@@ -52,7 +52,7 @@
 
 <h2 id="graph">流程图与交互约定</h2>
 <ul><li><strong>主视图以职责为单位。</strong>节点展示名称、状态、实例数、当前工作、已验收任务和费用。点击后节点原位展开，第一屏同时显示最近生成 TPS、费用、验收进度、任务及状态、实例。验收条件与证据在任务行内展开，前置任务可直接跳到对应角色。</li><li><strong>实线表示实际从属。</strong>从 parent_agent_id 或明确委派事件还原。共享看板的成员关系不制造一棵虚假的父子树，使用分组表达。</li><li><strong>虚线表示消息与控制移交。</strong>有方向、事件次数、最近时间和协议；普通消息与 Handoff 的明细类型不同。同一对角色可以双向、多类型连接。</li><li><strong>点线表示任务依赖的角色级投影。</strong>真实依赖存储在 Task 上，节点只是摘要；角色间依赖循环可能来自不同任务，不能据此直接判定任务死锁。</li><li><strong>计划与实际可分别查看。</strong>规划中尚未执行的边不能显示成已发生消息。大图先按职责 / Team / Runtime 聚合，再展开实例，避免把上千次调用铺成主图。</li><li><strong>同一上下文贯穿所有视图。</strong>查看项目与当前 Run；任务、费用、节点与证据采用同一范围。指标窗口必须明确，不把全程费用与窗口费用混淆。</li></ul>
-<p>样式采用深色画布、浅色节点和六组固定角色色。颜色表达来源角色，线型区分从属、消息和依赖；节点状态仍用文字、符号和独立状态色表达。取消固定右侧详情栏、大块统计卡及分散的业务页面。节点以 HTML 承载可交互详情，关系线使用 SVG；展开节点时重新排布相邻节点并自动将所选节点移入可视区域。窄屏保留节点 100% 字号，通过画布平移导航，不挤压成侧栏。</p>
+<p>样式采用深色画布、浅色节点与小型角色身份徽标，红色大面积视觉只用于告警。线型区分从属、消息和依赖，跨机器连线标注来源与去向。取消固定右侧详情栏、大块统计卡及分散的业务页面。节点以 HTML 承载可交互详情，关系线使用 SVG；展开节点时重新排布相邻节点并自动将所选节点移入可视区域。窄屏保留节点 100% 字号，通过画布平移导航，不挤压成侧栏。</p>
 
 <h2 id="metrics">指标口径与状态</h2>
 <div class="table-scroll"><table><thead><tr><th>指标</th><th>定义</th><th>不完整数据如何显示</th></tr></thead><tbody>
@@ -68,7 +68,7 @@
 <p>A2A 的 working 映射到 running，input-required 映射到 waiting(input)，auth-required 映射到 waiting(auth)，submitted 表示任务已被协议接收，映射 queued；它<strong>不等于</strong>本产品的“产物已提交待验收”。A2A completed 只代表远端执行结束，验收仍需单独记录。Swarm 的 waiting 只有补充上下文后才能确定等待原因；killed 需依据具体事件决定 canceled 或 unknown。</p>
 <p>状态聚合规则：一个角色同时有多个实例时显示实例分布。节点若只能放一个摘要，优先提示受阻 / 失败 / 活跃，并保留数量，不让一个已完成实例覆盖其他仍运行的实例。长期无心跳只标记观测过期，不能把 agent 自动标记为失败。</p>
 
-<h2 id="contract">接入契约与实施路径</h2>
+<h2 id="contract">接入契约与实施路径</h2><p>画布支持机器 → 集群 → 角色三层分组，示例含 3 台模拟机器、3 个集群、7 个角色与 8 个执行实例。同一身份（如统筹）可在多个集群出现，实例身份、所属集群与运行 ID 分开保存。点击机器标题定位整组；搜索覆盖机器名、集群名、运行 ID、角色、任务与实例。布局支持一台机器多个集群及空集群，不固定角色名称。</p>
 <p>建议先用一个通用事件信封配合类型化负载。字段必须能回到原运行时；source + 原始 ID 负责幂等，跨来源关联负责防止 A2A 两端与遥测源把同一个模型调用重复记账。</p>
 <pre>{
   "schema_version": "0.1",
@@ -78,15 +78,16 @@
   "source_sequence": 182,
   "occurred_at": "2026-11-26T06:29:42Z",
   "ingested_at": "2026-11-26T06:29:43Z",
-  "project_id": "project-1", "run_id": "run-24",
-  "role_id": "test", "agent_id": "agent-05",
+  "project_id": "project-1", "run_id": "quality/run-24",
+  "machine_id": "machine-linux", "cluster_id": "quality-cluster",
+  "role_id": "quality/test", "agent_id": "machine-linux/quality/agent-05",
   "task_id": "T09", "attempt_id": "T09-attempt-1",
   "type": "task.execution.changed",
   "payload": {"execution_state": "running", "reason": null},
   "source_ref": {"kind": "session-event", "id": "session-7:182"}
 }</pre>
 <p>事件类型至少包括 run.started / finished、agent.spawned / state_changed、task.created / assigned / execution.changed、message.sent / received、handoff.requested / acknowledged、model.call / usage / finished、tool.call / finished、artifact.created、assessment.recorded、source.heartbeat。Usage 更新是快照还是增量必须声明；用量最终结算更新同一调用，不新增费用记录。</p>
-<ul><li><strong>重连与乱序：</strong>保留 occurred_at 和 ingested_at；按源序列 / 版本处理状态，不依赖客户端时间覆盖；支持快照水位与续传 cursor，重复消息不产生重复节点或费用。</li><li><strong>跨系统关联：</strong>A2A taskId / contextId、运行时 session、OTel trace / span 与内部 ID 分别保留命名空间。远端不披露内部实例时显示“远端未知”，不虚构真实进程数量。</li><li><strong>来源能力：</strong>适配器声明 hierarchy、messages、tasks、stream_tokens、usage、cost、artifacts、controls 等能力。缺失字段与断连显式呈现，不从帖子文本猜费用。</li><li><strong>运行环境：</strong>机器、容器、工作目录、浏览器、GPU 等为实例关联的资源；Windows 机器是一个资源类型，不固定为所有项目的一级导航。</li><li><strong>内容边界：</strong>默认保存身份、摘要和计数；消息正文、Prompt、工具参数、文件与密钥采用脱敏和访问控制，不能将连接凭据写入浏览器原型。</li></ul>
+<ul><li><strong>重连与乱序：</strong>保留 occurred_at 和 ingested_at；按源序列 / 版本处理状态，不依赖客户端时间覆盖；支持快照水位与续传 cursor，重复消息不产生重复节点或费用。</li><li><strong>跨系统关联：</strong>A2A taskId / contextId、运行时 session、OTel trace / span 与内部 ID 分别保留命名空间。远端不披露内部实例时显示“远端未知”，不虚构真实进程数量。</li><li><strong>来源能力：</strong>适配器声明 hierarchy、messages、tasks、stream_tokens、usage、cost、artifacts、controls 等能力。缺失字段与断连显式呈现，不从帖子文本猜费用。</li><li><strong>运行环境：</strong>机器是画布分组实体，集群属于机器，角色与执行实例保留 machine_id、cluster_id、run_id；同机可有多个集群。运行时原始 ID 必须以机器 / 集群 / 源命名空间映射到全局唯一 ID，不能把不同机器同名进程或调用误合并。容器、目录、浏览器、GPU 仍为实例资源。</li><li><strong>内容边界：</strong>默认保存身份、摘要和计数；消息正文、Prompt、工具参数、文件与密钥采用脱敏和访问控制，不能将连接凭据写入浏览器原型。</li></ul>
 <h3>建议实施顺序</h3><ol><li><strong>抽出通用内核。</strong>把现有阶段 / 任务 / 请求 / 时间线分别映射为 Milestone、Task、Call 和 Event。项目名称、范围、任务说明和角色从数据注入，保留原有费用口径。</li><li><strong>做一条真实闭环。</strong>接一个可观测的本地 Agent 运行，验证单实例、多个子实例、重试、失联、未知费用、提交和验收，保证 UI 数值与原始日志可核对。</li><li><strong>接入跨 Agent 协作。</strong>实现 A2A 映射，再实机确认 Antigravity 官方可用 Hook / 日志 / 导出；验证源边界和调用去重。没有可靠接口时降级到只读导入。</li><li><strong>扩展产品管理与规模。</strong>增加多项目、里程碑 / 优先级编辑、告警、聚合布局；有明确能力与审计后再接运行控制。</li></ol>
 
 <h2 id="decisions">已确定、仍待确定和本次边界</h2>
