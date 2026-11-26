@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {scenario,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
+import {layoutRoles,recentRoleCall,easeOut,blendLayout,blendCamera} from './src/layout.mjs';
+for(const mode of Object.keys(scenarioMeta))for(const checkpoint of [0,1,2]){
+  const data=scenario(mode,checkpoint),rs=new Set(data.roles.map(r=>r.id)),as=new Set(data.agents.map(a=>a.id)),ts=new Set(data.tasks.map(t=>t.id));
+  assert.equal(rs.size,data.roles.length);assert.equal(as.size,data.agents.length);assert.equal(ts.size,data.tasks.length);
+  for(const a of data.agents){assert(rs.has(a.role_id));assert(!a.parent_id||as.has(a.parent_id));const seen=new Set([a.id]);let p=a.parent_id;while(p){assert(!seen.has(p),'cycle in parent instances');seen.add(p);p=data.agents.find(x=>x.id===p).parent_id;}}
+  for(const t of data.tasks){assert(rs.has(t.role));assert(t.depends.every(id=>ts.has(id)));assert(!t.evidence||evidence[t.evidence]);}
+  for(const e of data.edges){assert(rs.has(e.from)&&rs.has(e.to));assert.notEqual(e.from,e.to);}
+  for(const c of data.calls){assert(as.has(c.agent_id));assert(c.cache===null||c.cache<=c.input);}
+  const s=summary(data);assert.equal(data.roles.reduce((n,r)=>n+summary(data,r.id).accepted,0),s.accepted);assert(Math.abs(data.roles.reduce((n,r)=>n+summary(data,r.id).cost,0)-s.cost)<1e-8);
+  assert.equal(s.tasks,12);assert.equal(s.accepted,[2,6,7][checkpoint]);assert.equal(s.unknownCost,checkpoint===2?1:0);
+  assert(s.accepted+s.submitted+s.blocked<=s.tasks);
+  assert(throughput(data,1).tps>0&&throughput(data,5).tps>0);
+  if(checkpoint===2){assert(Math.abs(s.cost-12.48)<1e-8);assert.equal(s.submitted,2);assert.equal(s.blocked,1);assert.equal(throughput(data,1).tps,56);assert.equal(throughput(data,5).tps,51.6);}
+  if(mode==='single'){assert.equal(s.roles,1);assert.equal(s.instances,1);assert.equal(data.edges.length,0);}
+  if(mode==='a2a'||mode==='swarm')assert(data.agents.every(a=>a.parent_id===null));
+  for(const expanded of [null,...data.roles.map(r=>r.id)]){
+    const sizes=Object.fromEntries(data.roles.map(r=>[r.id,{width:r.id===expanded?376:216,height:r.id===expanded?560:140}]));
+    const graph=layoutRoles(data.roles,sizes),ps=Object.values(graph.positions);
+    assert.equal(ps.length,data.roles.length);
+    for(const p of ps){assert(p.x>=0&&p.y>=0&&p.x+p.width<=graph.width&&p.y+p.height<=graph.height);}
+    ps.forEach((a,i)=>ps.slice(i+1).forEach(b=>assert(!(a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y),'expanded nodes must not overlap')));
+  }
+}
+assert.equal(recentRoleCall(scenario(),'build').tps,80);
+assert.equal(recentRoleCall(scenario(),'test').tps,50);
+assert.equal(recentRoleCall(scenario(),'verify').tps,null,'latest unknown call must stay unknown');
+assert.equal(recentRoleCall(scenario(),'deliver').tps,null);
+const motionRoles=scenario().roles;
+const collapsed=layoutRoles(motionRoles,Object.fromEntries(motionRoles.map(r=>[r.id,{width:216,height:140}])));
+const expanded=layoutRoles(motionRoles,Object.fromEntries(motionRoles.map(r=>[r.id,{width:r.id==='build'?376:216,height:r.id==='build'?560:140}])));
+assert.deepEqual(blendLayout(collapsed,expanded,0).positions,collapsed.positions);
+assert.deepEqual(blendLayout(collapsed,expanded,1).positions,expanded.positions);
+for(const t of [0,.25,.5,.75,1]){
+  const ps=Object.values(blendLayout(collapsed,expanded,easeOut(t)).positions);
+  ps.forEach((a,i)=>ps.slice(i+1).forEach(b=>assert(!(a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y),'nodes must not intersect during expansion')));
+}
+const interrupted=blendLayout(collapsed,expanded,easeOut(.4));
+assert.deepEqual(blendLayout(interrupted,collapsed,0).positions,interrupted.positions,'interrupting motion must start at the displayed geometry');
+assert.deepEqual(blendCamera({x:0,y:0,scale:1},{x:100,y:50,scale:2},.5),{x:50,y:25,scale:1.5});
+const duplicate=scenario();duplicate.calls.push({...duplicate.calls[0]});assert(Math.abs(summary(duplicate).cost-12.48)<1e-8,'repeated call must not increase cost');
+assert.throws(()=>scenario('unknown'));assert.throws(()=>scenario('mixed',3));
+console.log('PASS: 15 scenario snapshots; role expansion layouts, IDs, progress, cost deduplication and recent-call TPS checked.');
+
+const html=readFileSync(new URL('./src/index.html',import.meta.url),'utf8');
+const app=readFileSync(new URL('./src/app.js',import.meta.url),'utf8');
+assert(!/id="scenario"|id="replay|playback-bar/.test(html),'the product must not expose demo mode or replay controls');
+assert(!/stopReplay|setInterval|scenario-caption/.test(app),'removed controls must not leave active handlers');
+
+const series=metricSeries(scenario());
+assert.deepEqual(series.map(b=>b.tps),[36,45,55,66,56]);
+assert.deepEqual(series.map(b=>b.knownCost),[1.82,0,1.4,.85,0]);
+assert.equal(series.at(-1).unpriced,1);
+assert(Math.abs(series.reduce((n,b)=>n+b.knownCost,0)-4.07)<1e-8);
+assert.deepEqual(metricSeries(duplicate),series,'duplicate calls must not inflate the time chart');
+function luminance(hex){const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return c[0]*.2126+c[1]*.7152+c[2]*.0722;}
+function contrast(a,b){const [lo,hi]=[luminance(a),luminance(b)].sort((a,b)=>a-b);return (hi+.05)/(lo+.05);}
+const colors=[...app.matchAll(/accent:'(#[0-9A-F]{6})',line:'(#[0-9A-F]{6})'/g)];
+assert.equal(colors.length,6);
+for(const [,accent,line] of colors){assert(contrast(accent,'#F6F7EE')>=4.5,'role metric text needs adequate contrast');assert(contrast(line,'#11120F')>=4.5,'flow line needs adequate contrast');}
+assert(contrast('#273B2A','#F0EEE5')>=7,'primary node text needs strong contrast');
+assert(!html.includes('canvas-hint')&&!html.includes('project-name'),'remove nonessential visible annotations');
+
+const all=metricSeries(scenario(),{minutes:null});
+assert.equal(all.length,22);assert.equal(all[0].time,'14:09');
+assert.equal(all.filter(b=>b.tps!==null).length,5,'missing TPS history stays unknown');
+assert(Math.abs(all.reduce((n,b)=>n+b.knownCost,0)-12.48)<1e-8);
+assert.equal(metricSeries(scenario(),{minutes:15}).length,15);
+const custom=metricSeries(scenario(),{start:'14:26',end:'14:28'});
+assert.deepEqual(custom.map(b=>b.tps),[36,45,55]);
+assert(Math.abs(custom.reduce((n,b)=>n+b.knownCost,0)-3.22)<1e-8);
+assert.equal(metricSeries(scenario(),{start:'14:30',end:'14:30'}).length,1);
+assert.deepEqual(metricSeries(scenario(),{start:'14:30',end:'14:29'}),[]);
+assert.deepEqual(metricSeries(duplicate,{minutes:null}),all);
+console.log('PASS: preset/custom time ranges, single-minute view, unknown TPS history and all-run cost checked.');

@@ -1,0 +1,16 @@
+{
+  "name": "agent-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Canvas-first dashboard prototype for agent and multi-agent workflows.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "python3 -m http.server 8767 --bind 127.0.0.1 --directory src",
+    "build": "python3 build.py",
+    "preview": "python3 -m http.server 8767 --bind 127.0.0.1 --directory dist",
+    "check": "node --check src/app.js && node check.mjs && python3 build.py"
+  }
+}

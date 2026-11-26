@@ -1,0 +1,153 @@
+{
+  "version": "0.5",
+  "date": "2026-11-26",
+  "stage": "current-run canvas design; synthetic data only",
+  "model_checks": [
+    "15 scenario snapshots",
+    "Expanded role layout bounds and pairwise non-overlap",
+    "Unique call costs and unknown cost coverage",
+    "Accepted versus submitted progress",
+    "Recent TPS: builder 80, tester 50, remote unknown preserved"
+  ],
+  "browser_checks": [
+    "TPS and Cost chart rendered on one shared time axis",
+    "Exact time point values and unknown pricing display checked",
+    "Chart hide/show checked",
+    "Icon search locates T10 role",
+    "Layer menu toggles dependency edges: 7 to 9",
+    "Task overview shows 12 tasks",
+    "No captured browser errors or warnings",
+    "Floating chart dragged from (24,475) to (229,93); keyboard ArrowRight also checked",
+    "Full-run range: 22 minute buckets, $12.48 known cost, 5 TPS samples",
+    "Custom 14:26–14:28 range: $3.22, observed mean TPS 45.3",
+    "Invalid end-before-start rejected without changing the plotted range",
+    "Expanded developer node: facts/body share x and width; no horizontal overflow or pseudo stripe",
+    "320×900: floating window within visible bounds, 296px width; expanded task fits horizontally"
+  ],
+  "responsive_checks": {
+    "widths_px": [
+      1280,
+      1440,
+      390,
+      320
+    ],
+    "horizontal_document_overflow": false,
+    "mobile_node_scale": "Readable at default narrow load; existing camera zoom is preserved during resizing",
+    "mobile_expanded_node_fits_width": true
+  },
+  "limitations": [
+    "No real agent telemetry or runtime control",
+    "Column order is based on fixture roles; arbitrary large graphs need runtime layout",
+    "Frame samples are local browser observations, not a production performance guarantee",
+    "Connection messages and acceptance evidence are simulated"
+  ],
+  "removed": [
+    "Replay footer, slider, timer and handlers",
+    "Manual collaboration scenario selector and handler",
+    "Manual collaboration mode caption"
+  ],
+  "motion_checks": {
+    "layout_duration_ms": 240,
+    "observed_completed_raf_samples": [
+      {
+        "frames": 29,
+        "elapsed_ms": 241
+      },
+      {
+        "frames": 23,
+        "elapsed_ms": 246
+      },
+      {
+        "frames": 29,
+        "elapsed_ms": 244
+      }
+    ],
+    "observed_in_progress": true,
+    "observed_idle_after_motion": true,
+    "node_and_edge_elements_reused": true,
+    "interpolation_checks": [
+      "Exact start and end",
+      "No overlapping nodes at intermediate samples",
+      "Interrupted transition starts from displayed geometry"
+    ],
+    "system_reduced_motion": "respected by JS and CSS",
+    "latest_expansion_sample": {
+      "frames": 30,
+      "elapsed_ms": 246
+    }
+  },
+  "chart_checks": {
+    "samples": 5,
+    "window": "14:26–14:30, UTC+8",
+    "known_window_cost_usd": 4.07,
+    "unpriced_calls": 1,
+    "current_observed_tps": 56,
+    "time_point_14_26": {
+      "tps": 36,
+      "cost_per_minute_usd": 1.82
+    },
+    "time_point_14_28": {
+      "tps": 55,
+      "cost_per_minute_usd": 1.4
+    },
+    "unknown_cost_point": "shown as unknown, not a zero total",
+    "duplicate_call_handling": "deduplicated by call ID",
+    "interactions": [
+      "drag header",
+      "keyboard movement",
+      "5 minute / 15 minute / all / custom time ranges",
+      "start/end validity",
+      "point selection",
+      "reset",
+      "close and reopen"
+    ],
+    "missing_tps_history": "Absent samples remain null; curve only draws collected history. Aggregate TPS averages observed minute bins; coverage in tooltip.",
+    "all_run": {
+      "minutes": 22,
+      "known_cost_usd": 12.48,
+      "observed_tps_bins": 5
+    },
+    "custom_range": {
+      "time": "14:26–14:28",
+      "minutes": 3,
+      "known_cost_usd": 3.22,
+      "observed_tps": 45.3
+    },
+    "default_observed_mean_tps": 51.6
+  },
+  "visual_checks": {
+    "palette_reference": "Rijksmuseum / Vermeer, The Milkmaid; UI colors adjusted for legibility",
+    "primary_node_text_contrast": 10.35,
+    "all_role_metric_text_contrast_minimum": 4.5,
+    "all_source_line_color_contrast_minimum": 4.5,
+    "removed_visible_chrome": [
+      "bottom-left guidance",
+      "generic page title",
+      "expanded role technical ID"
+    ],
+    "icon_controls": [
+      "search",
+      "tasks",
+      "time chart",
+      "fit",
+      "layers",
+      "design reference"
+    ],
+    "viewports": [
+      "1280×850 desktop",
+      "320×900, expanded node and chart within viewport"
+    ],
+    "native_canvas_scroll": 0,
+    "card_boundary": "Single clipped border; removed overlapping left stripe; aligned sticky facts and scrollport",
+    "internal_hierarchy": [
+      "solid role color header",
+      "three semantic metric tiles",
+      "individual task rows and status badges",
+      "distinct instance and usage surfaces"
+    ],
+    "latest_responsive_checks": [
+      "1280×720 default browser",
+      "320×900 with expanded task and floating 15m chart"
+    ]
+  }
+}

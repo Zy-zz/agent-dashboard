@@ -1,0 +1,102 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>通用 Agent Dashboard · 调研与功能定义</title><link rel="stylesheet" href="design.css"></head><body><main class="document">
+<nav class="document-nav" aria-label="文档导航"><a href="index.html">返回交互原型</a><span class="muted">设计稿 v0.5 · 2026-11-26 · 当前为设计提案</span></nav>
+<h1>通用 Agent Dashboard</h1><p class="lead">从“一个项目的进度页面”扩展为“任意 AI 任务的运行工作台”。以角色协作图连接目标、执行实例、任务、成本与完成证据，让使用者回答：谁在做什么、为什么卡住、花了多少、结果是否可信。</p>
+<div class="toc"><a href="#palette-v04">时间图与色彩</a><a href="#canvas-v02">画布优先交互</a><a href="#research">调研结论</a><a href="#principles">基本原理</a><a href="#model">核心模型</a><a href="#features">功能范围</a><a href="#graph">图的语义</a><a href="#metrics">指标口径</a><a href="#contract">接入契约</a><a href="#decisions">已确定与待定</a><a href="#sources">来源与术语</a></div>
+<div class="callout">核心设计决定：一个节点代表一个<strong>角色</strong>，展开后是一个或多个<strong>运行实例</strong>。从属、消息和任务依赖独立建模。A2A 是通信协议，Swarm 是协作方式；两者与主从关系可以组合，不作为互斥的数据类型。</div>
+
+<h2 id="canvas-v02">画布优先：当前运行与就地展开</h2><p>本次迭代明确采用画布优先：节点默认保留状态、最近生成 TPS、费用与验收进度；一次点击就地展开任务列表、任务状态和运行实例。继续点任务可查看完整名称、验收条件、优先级、里程碑、依赖与证据；全程留在关系图里。</p><p>“显示任务”一次展开所有角色的任务摘要。关系边可点选查看委派、通信、依赖或计划移交。展开后的指标行保持在节点顶部，任务滚动时仍能看见 TPS 和费用。Escape 收起详情；搜索角色、任务或实例后按 Enter 定位并展开；F 适应画布。</p><p>视觉参考 <a href="https://usemagpie.ai/zh/#routing">Magpie 的路由画布</a>：克制边框、沿流向排布、把关键信息放在路径和节点上。交互参考 <a href="https://reactflow.dev/examples/nodes/node-toolbar">React Flow Node Toolbar</a> 与 <a href="https://reactflow.dev/examples/grouping/sub-flows">Sub Flow</a> 的节点上下文和分组方式。本原型直接使用原生 HTML、CSS、SVG 与 JavaScript 实现，没有引入 React Flow 依赖。</p>
+<p><strong>当前产品约定：</strong>协作模式由运行数据体现，不让用户手动选择“单 Agent / A2A / Swarm”。本版只展示当前状态，不提供回放。节点展开和收起时用同一段过渡同步更新节点尺寸、位置和连线；未变化节点保留 DOM，降低重复渲染。画布定位和缩放使用短缓动，拖拽按显示帧更新以保持跟手；系统要求减少动态效果时直接完成状态切换。</p>
+<h2 id="palette-v04">时间图、图标与色彩</h2><p>角色使用完整的深色标题区，TPS、费用和验收使用一致的蓝、赭黄、绿指标格。任务以独立行与语义状态标签区分，运行实例和职责区使用不同底色。移除覆盖卡片的左侧伪元素色条，以外框统一裁切；吸顶指标区与滚动内容共享边界，展开时不再产生左侧错位。</p><p>配色参考 <a href="https://www.rijksmuseum.nl/en/collection/object/The-Milkmaid--42dd0e658c2979aec8e144d2357c55c0">维米尔《倒牛奶的女仆》</a>的群青、赭黄与暖白关系，并按界面可读性调整；色值为本工作台的设计选择。深底与浅色节点形成明确明暗对比，再用赭黄、橄榄绿、群青、灰绿、赭红和灰紫区分角色。连线使用对应角色的亮色版本，保留线型表达关系类型。</p><p>时间图改为画布上的可拖动浮窗，支持键盘方向键移动，位置在本地保存，缩放窗口后保持在可见范围。两条轨道共用时间轴，上方为已采集吞吐（TPS），下方为每分钟已计价费用。范围可选最近 5 分钟、15 分钟、全程及自定义起止时间；这是指标筛选，不改变当前任务状态。选中时间点查看该分钟的值；未计价调用显示菱形与未知值。范围汇总仅计算所选分钟的费用，TPS 为所选范围内已采集分钟的平均值；缺失历史不补零、不绘制假曲线，采集覆盖可悬停查看。</p><p>费用时间桶从唯一调用与完成时间汇总；示例时间戳和用量仍为模拟数据。项目大标题、左下角说明已移除。搜索、任务总览、时间图、适应画布、图层和设计说明使用图标入口，操作名由悬停提示和无障碍标签提供。</p>
+<h2 id="research">调研结论</h2>
+<p>工作台以运行、角色、执行实例、任务和关系作为通用模型，不绑定单一框架。运行时适配器负责提供观测事件，界面按字段覆盖显示指标；当前仓库使用模拟数据验证展示与交互。</p>
+<p>现有页面的阶段名称、任务说明、角色名称和机器信息直接绑定 Altium 场景。值得保留的已有能力是：已知费用与未计价调用分开、完成响应吞吐与流式生成速度分开、范围内通过与整体目标完成分开。下一步应将项目描述变成可配置数据，同时补上角色图、实例身份、跨运行时关联及数据新鲜度。</p>
+<div class="table-scroll"><table><thead><tr><th>官方资料</th><th>核实的机制</th><th>对本产品的设计推论</th></tr></thead><tbody>
+<tr><td><a href="https://openai.github.io/openai-agents-python/multi_agent/">OpenAI Agents SDK</a></td><td>管理者调用其他 Agent 作为工具时保留控制；Handoff 将当前回合交给专门 Agent。编排可由模型或代码决定。</td><td>委派与控制权移交应是不同关系。一次模型调用不是一个新 Agent；调用树不能直接当作组织图。</td></tr>
+<tr><td><a href="https://a2a-protocol.org/latest/specification/">A2A Protocol</a></td><td>核心对象包括 Task、Message、Artifact 与 Agent Card。任务有状态，contextId 关联上下文，也可直接返回消息。</td><td>建立外部 Task / Context 与内部运行的映射；不假设能看见服务内部子 Agent、token 或费用。</td></tr>
+<tr><td><a href="https://antigravity.google/docs/swarm/">Antigravity Swarm</a></td><td>协调者分工，命名 Worker 与 Verifier 使用共享 Board；成员状态和帖子可查看，支持图形观察。</td><td>增加看板成员和发布消息关系；角色名称、职责范围和独立验证应成为一级信息。导出与控制接口需另行验证。</td></tr>
+<tr><td><a href="https://docs.langchain.com/oss/python/langgraph/graph-api">LangGraph</a></td><td>共享状态、节点和固定或条件边可表达顺序、分支、循环及动态分发。</td><td>实际协作图允许循环、动态增减和多对多连接。流程节点不必都是 Agent；在本看板中应映射到角色及其执行记录。</td></tr>
+<tr><td><a href="https://opentelemetry.io/blog/2026/genai-observability/">OpenTelemetry</a></td><td>GenAI 遥测可记录 Agent、模型与工具调用、模型属性、输入输出 token 和时长；字段依赖插桩。</td><td>复用标准观测字段，另补业务任务、验收与产物。记录 schema 版本和覆盖率；没有数据就显示未知。</td></tr>
+</tbody></table></div>
+<p>以上“设计推论”是本工作台的方案，不代表相关平台提供了这些通用接口。GenAI 语义约定目前迁移到 <a href="https://github.com/open-telemetry/semantic-conventions-genai">官方独立仓库</a>，正式接入时需要固定版本。</p>
+
+<h2 id="principles">从 Agent 工作原理出发</h2>
+<p>一个 Agent 是围绕目标运行的执行循环：读取上下文，调用模型决定下一步，使用工具，读取反馈，然后继续、等待、交接或结束。上下文、工具权限、模型和运行环境共同决定其能力。界面上换一种“角色口吻”并不意味着创建了一个独立 Agent。</p>
+<div class="design-figure"><div><strong>执行</strong>角色定义职责<br>实例持有会话与上下文<br>调用记录实际模型和工具<br>一次尝试可产生多个调用</div><div><strong>协作</strong>委派：谁启动谁<br>消息：谁向谁传递信息<br>移交：控制权转给谁<br>共享：谁属于哪个看板</div><div><strong>交付</strong>目标与范围定义工作<br>任务与依赖组织计划<br>产物承载结果<br>验收记录判断是否完成</div></div>
+<ul><li><strong>控制流、数据流、管理关系各有语义。</strong>子实例可以并行、嵌套或跨运行时；两个独立服务通信不代表一方是另一方的子 Agent。</li><li><strong>角色与实例分开。</strong>“开发”角色可同时由 UI 实例、适配器实例承担；实例重启产生新 ID，职责名称可以保留。模型在每次调用上记录，模型切换不重建角色。</li><li><strong>执行状态与连接状态分开。</strong>运行结束、待输入、等待工具、失联不是同一件事。等待 token 为零可能完全正常；断流不能直接判定任务失败。</li><li><strong>执行完成与质量通过分开。</strong>任务提交、工具返回成功、Agent 说“完成”，均不能自动等于验收通过。人或独立验证器给出的证据与评估另存。</li><li><strong>所有派生视图都应可回溯到事实。</strong>节点状态、成本、速度和进度带时间、范围与来源；保存来源与事件顺序用于定位问题；界面只呈现当前运行。</li></ul>
+
+<h2 id="model">核心数据模型</h2>
+<div class="table-scroll"><table><thead><tr><th>实体</th><th>职责</th><th>关键字段 / 关系</th></tr></thead><tbody>
+<tr><td>Project / Objective</td><td>持久目标与产品管理上下文</td><td>名称、负责人、目标、范围版本、预算、优先级、里程碑、截止时间</td></tr>
+<tr><td>Run</td><td>为目标执行的一次运行</td><td>project_id、开始结束、运行状态、来源、配置快照、resume_of；一个项目可有多次运行</td></tr>
+<tr><td>Role</td><td>职责模板及图中的节点</td><td>稳定 ID、显示名、职责、输入输出约定、能力；可跨运行复用，在运行中形成角色分配</td></tr>
+<tr><td>Agent Instance / Session</td><td>真实执行者与上下文身份</td><td>实例 ID、role_id、run_id、别名、runtime、source session、parent_agent_id、状态、环境与心跳</td></tr>
+<tr><td>Task / Attempt / Assignment</td><td>工作项、尝试与负责人变更</td><td>Task 保存范围与依赖；Attempt 保存执行；Assignment 保存各角色负责时间段。任务重试不增加计划任务总数</td></tr>
+<tr><td>Relation</td><td>带类型和有效时间的连接</td><td>源 / 目标实体、delegates / message / handoff / depends_on / member_of、planned 或 observed、source_ref</td></tr>
+<tr><td>Call / Span</td><td>模型、工具、通信等实际操作</td><td>唯一调用 ID、trace / span、实例、尝试、模型、耗时、token、错误、价格版本与计费归属</td></tr>
+<tr><td>Artifact / Assessment</td><td>产物版本与独立验收</td><td>位置、内容哈希、生成者、任务 / attempt；验收人、方法、范围、结论、证据及产物版本</td></tr>
+<tr><td>Event / Source</td><td>状态推导的事实依据</td><td>来源命名空间、原始 ID、发生 / 接收时间、源序列、事件类型、负载、原始证据引用</td></tr>
+</tbody></table></div>
+<p>角色图是上述实体的聚合投影。多个实例间的通信可归并为一条角色边并显示次数，但每条边可以展开到原始消息。角色级的费用、任务与实例数都从底层唯一集合求得，不把父节点汇总费用再与子节点相加。</p>
+
+<h2 id="features">功能确定与优先级</h2>
+<div class="table-scroll"><table><thead><tr><th>模块</th><th>P0：第一版产品</th><th>P1：后续扩展</th><th>本次原型</th></tr></thead><tbody>
+<tr><td>工作区与任务运行</td><td>项目 / Run 列表、负责人、目标、范围版本、名称与标签；运行与历史记录</td><td>项目组合、跨运行比较、团队与访问管理</td><td>展示当前运行；协作结构直接取自实例、从属和消息数据，不提供协作模式选择</td></tr>
+<tr><td>角色协作图</td><td>角色节点、多实例展开、从属 / 消息 / 依赖分层、命名、查找、状态、资源摘要</td><td>分组折叠、自动布局、图放大 / 平移、关键路径和跨运行关联</td><td>节点就地展开、重命名、分层、搜索、缩放 / 平移；展开时重新排布，连线可点选</td></tr>
+<tr><td>任务与验收</td><td>任务列表、角色 / 实例指派、优先级、里程碑、依赖、阻塞原因、验收条件、进度与证据</td><td>范围差异、返工率、人工介入队列、验收策略模板</td><td>一次展开任务与状态；验收条件和证据在节点内继续展开；依赖一步跳转</td></tr>
+<tr><td>性能与费用</td><td>输入 / 输出 / 缓存 token、生成 TPS、窗口吞吐、首 token 等待、耗时、按角色 / 模型费用、预算与覆盖率</td><td>p50 / p95、错误 / 重试 / 限流率、有效并行度、单位验收成本、超支预估</td><td>节点内最近生成 TPS、费用、验收、用量与 TTFT；底部统一时间轴展示窗口 TPS 与每分钟已计价费用，可点选数值并折叠</td></tr>
+<tr><td>事件与产物</td><td>事件流、输入输出摘要、工具调用、消息、产物版本、验收记录；关联跳转</td><td>产物版本差异、检索与可导出报告</td><td>当前状态、节点内证据；关系图展示聚合消息</td></tr>
+<tr><td>接入与数据质量</td><td>通用事件契约、本地 JSON / 日志适配、A2A 映射、能力矩阵、同步与失联状态、错误及未知字段</td><td>OTLP 入口、增量推送、规模化存储、更多平台适配器</td><td>接入方案保留在本文；不占主画布的一级导航</td></tr>
+<tr><td>操作与控制</td><td>先做观察与本地命名；有后端后提供可审计的人工标注</td><td>仅向支持该能力的运行时发送暂停、取消、重试、改派；展示请求和确认状态</td><td>只操作本地示例；没有伪装成已接入的控制按钮</td></tr>
+</tbody></table></div>
+<p>第一版先保证“看见的东西正确”。不在本阶段增加可视化编排编辑器、自动挑选模型或自建 Agent 执行引擎。控制能力作为独立扩展，避免让观察数据被误解为可调度权限。</p>
+
+<h2 id="graph">流程图与交互约定</h2>
+<ul><li><strong>主视图以职责为单位。</strong>节点展示名称、状态、实例数、当前工作、已验收任务和费用。点击后节点原位展开，第一屏同时显示最近生成 TPS、费用、验收进度、任务及状态、实例。验收条件与证据在任务行内展开，前置任务可直接跳到对应角色。</li><li><strong>实线表示实际从属。</strong>从 parent_agent_id 或明确委派事件还原。共享看板的成员关系不制造一棵虚假的父子树，使用分组表达。</li><li><strong>虚线表示消息与控制移交。</strong>有方向、事件次数、最近时间和协议；普通消息与 Handoff 的明细类型不同。同一对角色可以双向、多类型连接。</li><li><strong>点线表示任务依赖的角色级投影。</strong>真实依赖存储在 Task 上，节点只是摘要；角色间依赖循环可能来自不同任务，不能据此直接判定任务死锁。</li><li><strong>计划与实际可分别查看。</strong>规划中尚未执行的边不能显示成已发生消息。大图先按职责 / Team / Runtime 聚合，再展开实例，避免把上千次调用铺成主图。</li><li><strong>同一上下文贯穿所有视图。</strong>查看项目与当前 Run；任务、费用、节点与证据采用同一范围。指标窗口必须明确，不把全程费用与窗口费用混淆。</li></ul>
+<p>样式采用深色画布、浅色节点和六组固定角色色。颜色表达来源角色，线型区分从属、消息和依赖；节点状态仍用文字、符号和独立状态色表达。取消固定右侧详情栏、大块统计卡及分散的业务页面。节点以 HTML 承载可交互详情，关系线使用 SVG；展开节点时重新排布相邻节点并自动将所选节点移入可视区域。窄屏保留节点 100% 字号，通过画布平移导航，不挤压成侧栏。</p>
+
+<h2 id="metrics">指标口径与状态</h2>
+<div class="table-scroll"><table><thead><tr><th>指标</th><th>定义</th><th>不完整数据如何显示</th></tr></thead><tbody>
+<tr><td>生成 TPS<br>Tokens Per Second</td><td>单次调用已计时流式输出 token ÷ 对应生成时长。时长从首个输出 token 到最后一个输出 token；注明是否含供应商上报的推理 token。它不含排队与工具等待。</td><td>没有逐 token 计时或可用的生成时长则未知，不用总请求时长冒充生成速度；只有单 token 时不推导该指标。</td></tr>
+<tr><td>窗口输出吞吐</td><td>窗口内观测到的输出 token 增量总数 ÷ 墙钟窗口秒数。并行输出可叠加，工具与空闲时间留在分母。</td><td>部分流式来源缺失，显示“已观测”或 ≥ 并列出覆盖率。若只有完成响应用量，则另建“完成响应吞吐”，不混入实时曲线。</td></tr>
+<tr><td>延迟</td><td>首 token 等待 TTFT 从请求发起到首输出；调用总耗时含等待；任务历时从开始到结束；运行历时按墙钟计算。</td><td>跨设备时间不同步时优先使用源端单调时钟算时长，不能用两个机器的时间戳强行相减。</td></tr>
+<tr><td>费用与预算</td><td>按唯一 canonical_call_id 汇总。优先使用供应商实际费用；否则用调用发生时、对应供应商 / 模型 / 服务等级的价格版本估算。区分未缓存输入、缓存读写、输出及工具费用，订阅额度另记。</td><td>显示已计价小计、估算 / 实际标识、币种、计价覆盖率、未计价数量。推理 token 若为输出子集不能再加一次；未知成本下不宣称剩余预算精确。</td></tr>
+<tr><td>任务进度</td><td>默认显示当前范围版本中“已验收任务数 / 纳入任务数”，旁列提交与阻塞数。需要权重时由范围定义，不从花费 token 推测进度。</td><td>开放式研究没有可靠总量时显示里程碑与阶段，不编造百分比。新增范围重新标明分母与版本。</td></tr>
+<tr><td>质量与效率</td><td>验收通过率、首次通过率、返工、失败、重试、人工介入、预算消耗与单位验收成本分别呈现。</td><td>模型自报的“通过”标注来源；独立测试、人类验收、模型评分分开。高 TPS 和低费用本身不是高质量。</td></tr>
+</tbody></table></div>
+<h3>状态由事实推导，至少分成三个维度</h3>
+<p><strong>执行：</strong>queued → running → completed / failed / canceled；running 可进入 waiting，其原因包括 model、tool、dependency、input、approval、rate_limit。重试产生新 Attempt。<strong>验收：</strong>not_submitted → pending → accepted / rejected；rejected 可以进入后续修订。<strong>可观测性：</strong>connected / stale / disconnected / unknown，独立于执行与验收。</p>
+<p>A2A 的 working 映射到 running，input-required 映射到 waiting(input)，auth-required 映射到 waiting(auth)，submitted 表示任务已被协议接收，映射 queued；它<strong>不等于</strong>本产品的“产物已提交待验收”。A2A completed 只代表远端执行结束，验收仍需单独记录。Swarm 的 waiting 只有补充上下文后才能确定等待原因；killed 需依据具体事件决定 canceled 或 unknown。</p>
+<p>状态聚合规则：一个角色同时有多个实例时显示实例分布。节点若只能放一个摘要，优先提示受阻 / 失败 / 活跃，并保留数量，不让一个已完成实例覆盖其他仍运行的实例。长期无心跳只标记观测过期，不能把 agent 自动标记为失败。</p>
+
+<h2 id="contract">接入契约与实施路径</h2>
+<p>建议先用一个通用事件信封配合类型化负载。字段必须能回到原运行时；source + 原始 ID 负责幂等，跨来源关联负责防止 A2A 两端与遥测源把同一个模型调用重复记账。</p>
+<pre>{
+  "schema_version": "0.1",
+  "event_id": "evt-0182",
+  "source": {"adapter": "local-hooks", "namespace": "workspace-1"},
+  "source_event_id": "session-7:seq-182",
+  "source_sequence": 182,
+  "occurred_at": "2026-11-26T06:29:42Z",
+  "ingested_at": "2026-11-26T06:29:43Z",
+  "project_id": "project-1", "run_id": "run-24",
+  "role_id": "test", "agent_id": "agent-05",
+  "task_id": "T09", "attempt_id": "T09-attempt-1",
+  "type": "task.execution.changed",
+  "payload": {"execution_state": "running", "reason": null},
+  "source_ref": {"kind": "session-event", "id": "session-7:182"}
+}</pre>
+<p>事件类型至少包括 run.started / finished、agent.spawned / state_changed、task.created / assigned / execution.changed、message.sent / received、handoff.requested / acknowledged、model.call / usage / finished、tool.call / finished、artifact.created、assessment.recorded、source.heartbeat。Usage 更新是快照还是增量必须声明；用量最终结算更新同一调用，不新增费用记录。</p>
+<ul><li><strong>重连与乱序：</strong>保留 occurred_at 和 ingested_at；按源序列 / 版本处理状态，不依赖客户端时间覆盖；支持快照水位与续传 cursor，重复消息不产生重复节点或费用。</li><li><strong>跨系统关联：</strong>A2A taskId / contextId、运行时 session、OTel trace / span 与内部 ID 分别保留命名空间。远端不披露内部实例时显示“远端未知”，不虚构真实进程数量。</li><li><strong>来源能力：</strong>适配器声明 hierarchy、messages、tasks、stream_tokens、usage、cost、artifacts、controls 等能力。缺失字段与断连显式呈现，不从帖子文本猜费用。</li><li><strong>运行环境：</strong>机器、容器、工作目录、浏览器、GPU 等为实例关联的资源；Windows 机器是一个资源类型，不固定为所有项目的一级导航。</li><li><strong>内容边界：</strong>默认保存身份、摘要和计数；消息正文、Prompt、工具参数、文件与密钥采用脱敏和访问控制，不能将连接凭据写入浏览器原型。</li></ul>
+<h3>建议实施顺序</h3><ol><li><strong>抽出通用内核。</strong>把现有阶段 / 任务 / 请求 / 时间线分别映射为 Milestone、Task、Call 和 Event。项目名称、范围、任务说明和角色从数据注入，保留原有费用口径。</li><li><strong>做一条真实闭环。</strong>接一个可观测的本地 Agent 运行，验证单实例、多个子实例、重试、失联、未知费用、提交和验收，保证 UI 数值与原始日志可核对。</li><li><strong>接入跨 Agent 协作。</strong>实现 A2A 映射，再实机确认 Antigravity 官方可用 Hook / 日志 / 导出；验证源边界和调用去重。没有可靠接口时降级到只读导入。</li><li><strong>扩展产品管理与规模。</strong>增加多项目、里程碑 / 优先级编辑、告警、聚合布局；有明确能力与审计后再接运行控制。</li></ol>
+
+<h2 id="decisions">已确定、仍待确定和本次边界</h2>
+<p><strong>建议确定：</strong>通用只读观测为第一阶段；角色节点、多实例身份、关系分层、任务与验收分离、数据覆盖率、版本化事件契约、预算与成本可追溯，作为底层规则固定下来。</p>
+<p><strong>进入真实实现前再确定：</strong>首个接入运行时与可访问接口；本地单人还是服务端多人；部署环境与数据保留周期；是否读取完整消息内容；控制操作的范围；首批项目的里程碑与验收方式。这些不影响本次样式稿。</p>
+<p><strong>本次已制作：</strong>可交互 HTML、当前运行协作图、节点原位展开与本地重命名、图内任务总览、任务详情及证据、关系点选、缩放和平移、节点 TPS / 费用 / 用量及本调研文档。布局按示例角色列组织并随节点高度重新排布，尚未接任意规模的通用图布局器；示例节点与账本人工构造。原型不连接真实模型，不发送任务，不执行暂停 / 取消，不提供生产事件入口。</p>
+<p><strong>验证记录：</strong>数据层保留 15 组内部测试样例，检查实体引用、父子循环、任务进度、未知费用、调用去重、角色费用与全局费用一致，以及吞吐窗口计算。浏览器检查包括：节点单击展开、同屏 TPS 与任务状态、节点内证据、依赖跳转、12 项任务图内总览、关系详情、搜索任务、缩放、拖动、角色命名刷新保留；本次已移除回放与示例场景选择。1280px 与 320px 经过检查；窄屏展开节点仍保留原字号，没有整页横向溢出。</p>
+
+<h2 id="sources">官方来源与术语</h2>
+<div class="source-list"><p><a href="https://openai.github.io/openai-agents-python/multi_agent/">OpenAI Agents SDK：Agent orchestration</a> · 管理者、委派、Handoff 与代码编排。</p><p><a href="https://a2a-protocol.org/latest/specification/">A2A Protocol：Specification</a> · Task、Message、Artifact、Agent Card 与任务生命周期。</p><p><a href="https://antigravity.google/docs/swarm/">Google Antigravity：Swarm</a> · 协调者、Worker、Verifier、共享看板和成员观察。</p><p><a href="https://antigravity.google/docs/learn/how-agents-work/">Google Antigravity：How AI agents work</a> · Agent 循环与多种协作机制。</p><p><a href="https://docs.langchain.com/oss/python/langgraph/graph-api">LangGraph：Graph API</a> · 状态、节点、边、分支、循环与动态分发。</p><p><a href="https://opentelemetry.io/blog/2026/genai-observability/">OpenTelemetry：GenAI Observability</a> · 模型 / 工具调用、token 和时长遥测。</p><p><a href="https://github.com/open-telemetry/semantic-conventions-genai">OpenTelemetry GenAI Semantic Conventions</a> · 当前独立维护的语义约定仓库；接入时固定版本。</p></div>
+<div class="table-scroll"><table><thead><tr><th>术语</th><th>英文 / 中文</th><th>在本产品中的作用</th></tr></thead><tbody><tr><td><a href="https://a2a-protocol.org/latest/specification/">A2A</a></td><td>Agent2Agent · Agent 间通信协议</td><td>连接不同服务与运行时，交换任务、消息和产物。</td></tr><tr><td><a href="#metrics">TPS</a></td><td>Tokens Per Second · 每秒 token 数</td><td>必须区分单次生成速度和系统窗口吞吐。</td></tr><tr><td><a href="#metrics">TTFT</a></td><td>Time To First Token · 首 token 等待时间</td><td>衡量请求开始后等多久才看到第一个输出。</td></tr><tr><td><a href="https://opentelemetry.io/blog/2026/genai-observability/">OTel / OTLP</a></td><td>OpenTelemetry / OpenTelemetry Protocol · 遥测规范 / 传输协议</td><td>关联调用、用量和延迟，不代替业务验收。</td></tr><tr><td><a href="https://openai.github.io/openai-agents-python/multi_agent/">Handoff</a></td><td>Control handoff · 控制权移交</td><td>把当前分支的处理责任转给另一个 Agent。</td></tr><tr><td><a href="https://antigravity.google/docs/swarm/">Swarm</a></td><td>Agent swarm · 多 Agent 协作群</td><td>这里特指 Antigravity 协调者、Worker、Verifier 和共享看板的组织方式。</td></tr><tr><td><a href="#model">Trace / Span</a></td><td>Trace / Span · 调用链 / 操作片段</td><td>记录实际执行路径，与职责角色图保持独立。</td></tr></tbody></table></div>
+<p style="margin-top:35px"><a href="index.html">打开可交互 HTML 原型</a></p>
+</main></body></html>
