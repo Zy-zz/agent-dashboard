@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createContext,runInContext,runInNewContext} from 'node:vm';
 import {scenario,fleetScenario,scopeSummary,roleHasIssue,summary,throughput,scenarioMeta,evidence,metricSeries} from './src/model.mjs';
+import {runtimeChartSeries,runtimePointLabel,runtimeRateLabel,runtimeRateValue,runtimeUsageReadout} from './src/runtime.mjs';
 import {layoutRoles,layoutFleet,recentRoleCall,easeOut,blendLayout,blendCamera,wheelCamera,zoomCameraAt,roleEdgeRoute,edgeArrowMarker,rolePositionKey,readRolePositions,movedRolePosition,resetRolePositions,layoutManualRoles,movedRoleEdgeRoute} from './src/layout.mjs';
 for(const mode of Object.keys(scenarioMeta))for(const checkpoint of [0,1,2]){
   const data=scenario(mode,checkpoint),rs=new Set(data.roles.map(r=>r.id)),as=new Set(data.agents.map(a=>a.id)),ts=new Set(data.tasks.map(t=>t.id));
@@ -146,9 +147,10 @@ const cameraCode=slice('function applyCamera(){','function moveCamera(');
 const roleCode=slice('function openRole(','function showEdge(');
 const layoutCode=slice('function performLayout(){','function paintLayout(');
 const runtimeCode=slice('function applyRuntimeObservation(){','async function refreshRuntime');
+const chartCode=slice('function updateRuntimeChartReadout(index){','function updateChartReadout(index=');
 const clickCode=slice("document.addEventListener('click',event=>{\n  const taskSummary", "document.addEventListener('toggle'");
 const fitCode=app.match(/^function fitView\(\)\{[^\n]+/m)?.[0];
-assert.ok(pointerCode&&cameraCode&&roleCode&&layoutCode&&runtimeCode&&clickCode&&fitCode);
+assert.ok(pointerCode&&cameraCode&&roleCode&&layoutCode&&runtimeCode&&chartCode&&clickCode&&fitCode);
 const cssSource=readFileSync(new URL('./src/style.css',import.meta.url),'utf8');
 assert.match(cssSource,/html,body,\.viewport\s*\{\s*overscroll-behavior:none/);
 assert.match(cssSource,/\.node-inline\s*\{\s*overscroll-behavior:contain/);
@@ -173,12 +175,20 @@ const roleButton={dataset:{openRole:selectedRole.id},classList:{contains:name=>n
   matches:s=>s===':focus-visible',closest:query=>query==='button'||query==='.node-trigger'?roleButton:
     query==='#viewport'?viewEvents:query==='.node-head'?head:null};
 const captureCalls=[], paintCalls=[], delegatedCopies=[];
-const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:()=>[roleNode]}),window:winEvents,
+let pageWheelOptions;
+const registerOwnEvent=ownEvents.addEventListener.bind(ownEvents);
+ownEvents.addEventListener=(type,listener,options)=>{
+  if(type==='wheel')pageWheelOptions=options;
+  registerOwnEvent(type,listener,options);
+};
+const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:selector=>selector==='.flow-node'?[roleNode]:[]}),window:winEvents,
   $:id=>wheelElements[id],ResizeObserver:class{observe(){}},
   setTimeout:fn=>{const id=++seq;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
   data:tinyFleet,graph:baseLayout,autoLayout:baseLayout,camera:{...initialCamera},cameraTarget:null,cameraFrame:null,
   pending:null,savedCamera:null,layoutFrame:null,layoutAnimation:null,drag:null,rendering:false,ignoreClick:false,selected:null,renameRole:null,
   fleetKey:null,workflowDefinition:[],observation:{snapshot:{source_id:'source-a',at:'fixture'}},liveMode:true,showTasks:false,
+  metricsOpen:false,chartSelection:null,liveSeries:[],liveChartPin:null,
+  runtimeChartSeries,runtimePointLabel,runtimeRateLabel,runtimeRateValue,runtimeUsageReadout,bindChartPoints(){},h:String,
   openTasks:new Set(),openEvidence:new Set(),manualPositions:new Map(),positionsKey:'test-only',
   localStorage:{setItem:(_key,value)=>{stored=value;}},
   wheelCamera,rolePositionKey,movedRolePosition,layoutManualRoles,resetRolePositions,layoutFleet,
@@ -190,7 +200,9 @@ const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:()=>
   animateLayout:layout=>{ctx.graph=layout;},
   moveCamera:()=>cameraMoves++,fittedCamera:()=>ctx.camera,
 });
-runInContext([cameraCode,roleCode,layoutCode,runtimeCode,pointerCode,clickCode,fitCode].join('\n'),ctx);
+runInContext([cameraCode,roleCode,layoutCode,runtimeCode,chartCode,pointerCode,clickCode,fitCode].join('\n'),ctx);
+assert.equal(pageWheelOptions.passive,false);
+assert.ok(!pageWheelOptions.capture,'dashboard Ctrl+wheel fallback bubbles after the viewport');
 function dispatchTestEvent(target,eventTarget,type,options={}){
   const event=new Event(type,{cancelable:true});
   Object.assign(event,{button:0,pointerId:7,clientX:anchor.x+11,clientY:anchor.y+23,detail:1,...options});
@@ -218,7 +230,11 @@ assert.equal(reveals,1,'keyboard focus reveals a role');
 // Short details pan. Scrollable details stay native across their boundary.
 const detail=(scrollable,native)=>({isContentEditable:native==='editable',closest:query=>
   query.split(',').includes(native)?{}:query==='.node-inline'?{scrollTop:200,scrollHeight:300,clientHeight:scrollable?100:300,scrollWidth:120,clientWidth:120}:null});
-const pick=(target,ctrlKey)=>dispatchTestEvent(viewEvents,target,'wheel',{deltaX:0,deltaY:-16,deltaMode:0,ctrlKey});
+function pick(target,ctrlKey,inViewport=true){
+  const event=dispatchTestEvent(inViewport?viewEvents:ownEvents,target,'wheel',{deltaX:0,deltaY:-16,deltaMode:0,ctrlKey});
+  if(inViewport)ownEvents.dispatchEvent(event);
+  return event;
+}
 ctx.camera={...initialCamera};ctx.cameraFrame=17;ctx.cameraTarget={x:999,y:999,scale:1.6};ctx.pending='reveal';
 assert.equal(pick(detail(true),false).defaultPrevented,false);
 assert.deepEqual(ctx.camera,initialCamera);
@@ -230,10 +246,19 @@ assert.deepEqual(ctx.camera,pinched);
 assert.equal(ctx.cameraFrame,null);assert.equal(ctx.cameraTarget,null);assert.equal(ctx.pending,null);
 assert.equal(wheelWorld.dataset.cameraAnimating,'false');assert.deepEqual(captureCalls,[17,18]);
 assert.equal(ctx.savedCamera,null);
-for(const native of ['input','select','editable','.canvas-top','.zoom-controls']){
-  assert.equal(pick(detail(true,native),true).defaultPrevented,false);
+for(const native of ['input','select','textarea','editable','.canvas-top','.canvas-search','.zoom-controls','.edge-lens']){
+  assert.equal(pick(detail(true,native),false).defaultPrevented,false);
+  assert.equal(pick(detail(true,native),true).defaultPrevented,true);
   assert.deepEqual(ctx.camera,pinched);
 }
+for(const native of ['.header-actions','#metrics-dock','#runtime-technical-dialog','#workflow-dialog']){
+  assert.equal(pick(detail(true,native),false,false).defaultPrevented,false);
+  assert.equal(pick(detail(true,native),true,false).defaultPrevented,true);
+  assert.deepEqual(ctx.camera,pinched);
+}
+ctx.camera={...initialCamera};
+assert.equal(pick({closest:()=>null},true).defaultPrevented,true);
+assert.deepEqual(ctx.camera,pinched);
 const emptyGraph=ctx.graph;ctx.graph=null;
 assert.equal(pick(detail(false),true).defaultPrevented,true);
 assert.deepEqual(ctx.camera,pinched);
@@ -297,7 +322,65 @@ assert.equal(feedback.length,2);
 clipboard.writeText=async()=>{throw Error('fixture denied');};
 await runInNewContext(copySource+'\ncopyIdentity(button)',copyContext);
 assert.equal(feedback.length,4);assert.notEqual(feedback[1],feedback[3]);
-console.log('PASS: first pointer click, keyboard focus, deferred polling, gesture takeovers, free drag/fit/reset, and direct clipboard feedback.');
+console.log('PASS: first pointer click, keyboard focus, deferred polling, dashboard Ctrl+wheel routing, free drag/fit/reset, and direct clipboard feedback.');
+
+const range={value:'15'};
+const chartKey={};
+const chartHost={clientWidth:320,innerHTML:'',set textContent(value){this.innerHTML=value;}};
+Object.assign(wheelElements,{'time-chart':chartHost,'chart-range':range,'chart-tps':{closest:()=>chartKey},
+  'chart-time':{},'chart-reset':{},'runtime-chart-readout':{},'chart-cost':{textContent:'未知'}});
+const sampledCall={peer:'worker-03',reference:'window fixture',
+  started_at:'2026-11-26T11:50:58Z',finished_at:'2026-11-26T11:51:01Z',
+  attribution:{basis:'new_session',tokens:{output_tokens:3},elapsed_ms:3000}};
+const firstSnapshot={source_id:tinyFleet.sourceId,at:'2026-11-26T12:06:00Z',invocations:[sampledCall]};
+Object.assign(ctx,{data:{...tinyFleet,calls:[sampledCall],snapshot:firstSnapshot},
+  fleetKey:JSON.stringify({...firstSnapshot,at:null}),metricsOpen:true});
+runInContext('renderRuntimeChart()',ctx);
+assert.equal(ctx.liveSeries.length,1);
+assert.match(chartHost.innerHTML,/data-chart-point="0"/);
+assert.match(wheelElements['chart-time'].textContent,/^1\/1/);
+const chartPoint={dataset:{chartPoint:'0'},hasAttribute:()=>false,closest:query=>query==='button'?chartPoint:null};
+ctx.updateChartReadout=()=>runInContext('updateRuntimeChartReadout(chartSelection)',ctx);
+dispatchTestEvent(ownEvents,chartPoint,'click');
+assert.equal(ctx.liveChartPin,sampledCall.reference);
+
+const chartGraph=ctx.graph;
+const chartCamera={...ctx.camera};
+const initialMarkup=chartHost.innerHTML;
+ctx.observation={status:'live',snapshot:{...firstSnapshot,at:'2026-11-26T12:06:01Z'}};
+runInContext('applyRuntimeObservation()',ctx);
+assert.equal(chartHost.innerHTML,initialMarkup);
+assert.equal(ctx.liveChartPin,sampledCall.reference);
+
+dispatchTestEvent(ownEvents,chartPoint,'pointerdown');
+ctx.observation={status:'live',snapshot:{...firstSnapshot,at:'2026-11-26T12:06:05Z'}};
+runInContext('applyRuntimeObservation()',ctx);
+assert.equal(chartHost.innerHTML,initialMarkup);
+dispatchTestEvent(ownEvents,chartPoint,'pointerup');
+finishPointer();
+assert.equal(ctx.liveSeries.length,0);
+assert.doesNotMatch(chartHost.innerHTML,/data-chart-point=/);
+assert.match(wheelElements['chart-time'].textContent,/^0\/0/);
+assert.equal(wheelElements['chart-tps'].textContent,'未知');
+assert.equal(wheelElements['chart-cost'].textContent,'未知');
+assert.equal(wheelElements['chart-reset'].hidden,true);
+assert.equal(ctx.chartSelection,null);
+assert.equal(ctx.liveChartPin,null);
+assert.strictEqual(ctx.graph,chartGraph);
+assert.deepEqual(ctx.camera,chartCamera);
+assert.equal(rendered,1);
+assert.equal(nodeRenders,2);
+assert.equal(cameraMoves,1);
+
+range.value='all';
+runInContext('renderRuntimeChart()',ctx);
+const allPoints=ctx.liveSeries;
+ctx.observation={status:'live',snapshot:{...firstSnapshot,at:'2026-11-26T12:06:10Z'}};
+runInContext('applyRuntimeObservation()',ctx);
+assert.strictEqual(ctx.liveSeries,allPoints);
+assert.equal(ctx.liveSeries.length,1);
+assert.equal(ctx.data.snapshot.at,'2026-11-26T12:06:10Z');
+console.log('PASS: timestamp-only poll expires a pinned 15-minute chart point without touching the active click target, role cards, or camera.');
 
 // Ports clear the measured rectangles and arrows point to the arrival boundary.
 const boxA={x:22,y:80,width:216,height:154},boxB={x:22,y:285,width:376,height:310};

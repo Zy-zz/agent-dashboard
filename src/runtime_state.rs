@@ -13,6 +13,7 @@ use std::{
 
 const SCHEMA: &str = "vasp-dashboard-runtime-v1";
 const MAX_STATE: u64 = 2 * 1024 * 1024;
+const MAX_ASSIGNMENT_CHARS: usize = 16_000;
 const STALE_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -236,7 +237,7 @@ fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
             task.assignment = task.assignment.take().filter(|assignment| {
                 !is_callback
                     && !assignment.text.trim().is_empty()
-                    && assignment.text.chars().count() <= 6000
+                    && assignment.text.chars().count() <= MAX_ASSIGNMENT_CHARS
                     && assignment.text.chars().all(|c| {
                         c == '\n' || c == '\t' || (!c.is_control()
                             && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))

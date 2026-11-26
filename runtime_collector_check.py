@@ -155,9 +155,25 @@ class CollectorCheck(unittest.TestCase):
                      '{"payload":[{"environment":{"key":"fixture"}}]}', '{"role":"developer","content":"fixture"}']:
             self.assertIsNone(collector.dispatch_text([{"kind": "text", "text": text}]))
         limit = collector.ASSIGNMENT_LIMIT
-        self.assertEqual(collector.dispatch_text([{"kind": "text", "text": "a"*(limit+1)}]),
-                         {"text": "a"*limit, "redacted": False, "truncated": True})
+        at_limit = "\U0001f9ea" * (limit - 1) + "文"
+        self.assertEqual(len(at_limit), 16_000)
+        self.assertEqual(collector.dispatch_text([{"kind": "text", "text": at_limit}]),
+                         {"text": at_limit, "redacted": False, "truncated": False})
+        self.assertEqual(collector.dispatch_text([{"kind": "text", "text": at_limit + "文"}]),
+                         {"text": at_limit, "redacted": False, "truncated": True})
+        self.assertTrue(collector.dispatch_text([{"kind": "text", "text": "text \ud800"}])["redacted"])
         self.assertIsNone(collector.dispatch_text([{"kind": "text", "text": "a"*(collector.ASSIGNMENT_SCAN_LIMIT+1)}]))
+
+    def test_assignment_budget_uses_serialized_utf8_bytes(self):
+        source = synthetic_snapshot()
+        source["tasks"][0]["history"][0]["parts"][0]["text"] = '"\n' + "\U0001f9ea" * 12_000
+        assignment = collector.project(source, WORKFLOW)["tasks"][0]["assignment"]
+        byte_count = len(json.dumps(assignment, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        self.assertGreater(byte_count, len(assignment["text"]))
+        with patch.object(collector, "ASSIGNMENT_BUDGET", byte_count):
+            self.assertEqual(collector.project(source, WORKFLOW)["tasks"][0]["assignment"], assignment)
+        with patch.object(collector, "ASSIGNMENT_BUDGET", byte_count-1):
+            self.assertNotIn("assignment", collector.project(source, WORKFLOW)["tasks"][0])
 
     def test_optional_task_labels(self):
         source = synthetic_snapshot()
@@ -244,7 +260,7 @@ class CollectorCheck(unittest.TestCase):
                 state = collector.collect(WORKFLOW, good["snapshot"])
             self.assertEqual((state["status"], state["error"]), expected)
             self.assertEqual(state["snapshot"], good["snapshot"])
-            self.assertNotIn(UNSAFE.encode(), collector.encode_state(state))
+            self.assertNotIn(UNSAFE.encode(), collector.json_bytes(state))
         for seconds, error in [(-60, "source_stale"), (60, "source_clock")]:
             then = datetime.now(timezone.utc) + timedelta(seconds=seconds)
             source["at"] = then.isoformat().replace("+00:00", "Z")

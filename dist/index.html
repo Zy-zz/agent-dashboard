@@ -826,6 +826,8 @@ const peerPattern = /^(?:governor|worker-[0-9]{2})$/;
 const taskPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hostPattern = /^zy-[a-z0-9-]{1,20}-[0-9]{2}$/;
 const runPattern = /^vasp-personal(?:-[a-z0-9-]{1,24})?$/;
+const assignmentCharLimit = 16_000;
+const assignmentReference = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/gi;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const has = (record, key) => Object.hasOwn(record, key);
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
@@ -1105,7 +1107,7 @@ function runtimeAssignment(task,tasks){
   const original=task.type==='callback'?tasks.find(source=>source.type!=='callback'&&runtimeTaskId(source)===task.source_task_id&&
     source.owner===task.source_peer&&source.callback_peer===task.owner):task;
   const assignment=original?.assignment;
-  if(typeof assignment?.text!=='string'||!assignment.text.trim()||Array.from(assignment.text).length>6000)return null;
+  if(typeof assignment?.text!=='string'||!assignment.text.trim()||Array.from(assignment.text).length>assignmentCharLimit)return null;
   return {original,text:assignment.text,redacted:assignment.redacted===true,truncated:assignment.truncated===true};
 }
 
@@ -1115,12 +1117,13 @@ function assignmentPreview(text){
   if(start<0)return {text:'',more:false};
   let end=start;
   while(end<lines.length&&end<start+3&&lines[end].trim())end++;
-  const paragraph=Array.from(lines.slice(start,end).join('\n'));
+  const excerpt=lines.slice(start,end).join('\n').replace(assignmentReference,'[技术引用省略]');
+  const paragraph=Array.from(excerpt);
   return {text:paragraph.slice(0,220).join(''),more:paragraph.length>220||lines.slice(end).some(line=>line.trim())};
 }
 
 function assignmentNotices(assignment){
-  return [assignment.redacted?'含已遮盖内容':'',assignment.truncated?'已截断':''].filter(Boolean).join(' · ');
+  return [assignment.redacted?'含已遮盖内容':'',assignment.truncated?'已截断至 16,000 个字符':''].filter(Boolean).join(' · ');
 }
 
 function assignmentCard(task,tasks){
@@ -1229,7 +1232,7 @@ function runtimeTechnicalMarkup(kind, item, data){
     const notices=assignmentNotices(assignment);
     return `<p>派单来源 ${esc(author)} · ${esc(assignment.original.name)} · ${clock(assignment.original.created_at)}</p>`+
       (notices?`<p>${notices}</p>`:'')+
-      `<pre class="runtime-assignment-full" tabindex="0">${esc(assignment.text)}</pre>`;
+      `<pre class="runtime-assignment-full" tabindex="0"><span>${esc(assignment.text)}</span></pre>`;
   }
   if(kind==='task'){
     const callback=callbackReceipt(item,data.tasks);
@@ -1669,6 +1672,10 @@ viewport.addEventListener('wheel',event=>{
   finishDrag(true);takeCameraControl();
   camera=next;applyCamera();
 },{passive:false});
+// The viewport gets the event first so eligible pinches still zoom the canvas.
+document.addEventListener('wheel',event=>{
+  if(event.ctrlKey&&event.cancelable&&!event.defaultPrevented)event.preventDefault();
+},{passive:false});
 viewport.addEventListener('pointerdown',event=>{
   if(event.button!==0||event.isPrimary===false||!graph)return;
   const node=event.target.closest('.node-head')?.closest('.flow-node');
@@ -1732,10 +1739,13 @@ function updateRuntimeChartReadout(index){
   $('chart-reset').hidden=chartSelection===null;
   document.querySelectorAll('[data-chart-point]').forEach(button=>button.setAttribute('aria-pressed',Number(button.dataset.chartPoint)===chartSelection));
 }
-function renderRuntimeChart(){
+function renderRuntimeChart(skipIfUnchanged=false){
   const range=$('chart-range').value;
-  liveSeries=runtimeChartSeries(data.calls,range==='all'?null:Number(range));
+  const next=runtimeChartSeries(data.calls,range==='all'?null:Number(range),Date.parse(data.snapshot?.at));
+  if(skipIfUnchanged&&next.length===liveSeries.length&&next.every((point,i)=>point.call===liveSeries[i].call))return;
+  liveSeries=next;
   const pin=liveSeries.findIndex(point=>point.call.reference===liveChartPin);
+  if(pin<0)liveChartPin=null;
   chartSelection=pin<0?null:pin;
   const host=$('time-chart');
   if(!liveSeries.length){host.textContent='暂无区间调用回执';updateRuntimeChartReadout(null);return;}
@@ -1945,6 +1955,9 @@ function applyRuntimeObservation(){
   if(key!==fleetKey){
     if(snapshot?.source_id!==data.sourceId){selected=null;pending=data.sourceId?null:'fit';savedCamera=null;}
     data=runtimeFleet(snapshot,workflowDefinition);fleetKey=key;render();
+  }else if(observation.status==='live'&&Date.parse(snapshot?.at)>Date.parse(data.snapshot?.at)){
+    data.snapshot=snapshot;
+    if(metricsOpen&&$('chart-range').value!=='all')renderRuntimeChart(true);
   }
   updateRuntime();
 }

@@ -90,11 +90,13 @@ try{
     const task={owner:'governor',stage:'P0',type:'coordination',state:'completed',created_at:at,updated_at:at,
       source_peer:'operator',source_task_id:null,review_of_task_id:null,callback_peer:null,artifact_ids:[]};
     const receipt='fixture invocation reference';
+    const prefix='Fixture <img> text. ';
+    const atAssignmentLimit=prefix+'\u{1F9EA}'.repeat(16_000-prefix.length);
     const snapshot={
       at,source_id:'a2a:zy-windows-02:vasp-personal-initial',run_id:'vasp-personal-initial',protocol:'0.3.0',campaign_state:'active',
       machine:{id:'a2a:zy-windows-02',name:'zy-windows-02',os:'Windows Server 2022'},
       agents:[{id:'governor',role:'coordination'}],
-      tasks:[{...task,id:legacyId},{...task,id:namedId,title:'校验总流程',summary:'核对回调。',assignment:{text:'Fixture <img> text.',redacted:true,truncated:false}}],
+      tasks:[{...task,id:legacyId},{...task,id:namedId,title:'校验总流程',summary:'核对回调。',assignment:{text:atAssignmentLimit,redacted:true,truncated:false}}],
       invocations:[{peer:'governor',task_id:namedId,started_at:at,finished_at:at,
         requested_model:'gpt-6.2-sol',requested_effort:'max',verified_model:null,verified_effort:null,
         read_only_verified:false,reference:receipt,usage:[{input_tokens:40,output_tokens:10}],
@@ -107,7 +109,7 @@ try{
     await publish({...state,snapshot:{...snapshot,tasks:[{...task,id:legacyId,title:'<fixture>',summary:'a'.repeat(201)},snapshot.tasks[1]]}});
     assert.deepEqual(await check(200,'live',null),state);
     await publish(state);
-    await publish({...state,snapshot:{...snapshot,tasks:[{...task,id:legacyId,assignment:{text:'a'.repeat(6001),redacted:false,truncated:false}},snapshot.tasks[1]]}});
+    await publish({...state,snapshot:{...snapshot,tasks:[{...task,id:legacyId,assignment:{text:atAssignmentLimit+'文',redacted:false,truncated:false}},snapshot.tasks[1]]}});
     assert.deepEqual(await check(200,'live',null),state);
     await publish(state);
     const head=await fetch(endpoint,{method:'HEAD'});

@@ -370,6 +370,10 @@ viewport.addEventListener('wheel',event=>{
   finishDrag(true);takeCameraControl();
   camera=next;applyCamera();
 },{passive:false});
+// The viewport gets the event first so eligible pinches still zoom the canvas.
+document.addEventListener('wheel',event=>{
+  if(event.ctrlKey&&event.cancelable&&!event.defaultPrevented)event.preventDefault();
+},{passive:false});
 viewport.addEventListener('pointerdown',event=>{
   if(event.button!==0||event.isPrimary===false||!graph)return;
   const node=event.target.closest('.node-head')?.closest('.flow-node');
@@ -433,10 +437,13 @@ function updateRuntimeChartReadout(index){
   $('chart-reset').hidden=chartSelection===null;
   document.querySelectorAll('[data-chart-point]').forEach(button=>button.setAttribute('aria-pressed',Number(button.dataset.chartPoint)===chartSelection));
 }
-function renderRuntimeChart(){
+function renderRuntimeChart(skipIfUnchanged=false){
   const range=$('chart-range').value;
-  liveSeries=runtimeChartSeries(data.calls,range==='all'?null:Number(range));
+  const next=runtimeChartSeries(data.calls,range==='all'?null:Number(range),Date.parse(data.snapshot?.at));
+  if(skipIfUnchanged&&next.length===liveSeries.length&&next.every((point,i)=>point.call===liveSeries[i].call))return;
+  liveSeries=next;
   const pin=liveSeries.findIndex(point=>point.call.reference===liveChartPin);
+  if(pin<0)liveChartPin=null;
   chartSelection=pin<0?null:pin;
   const host=$('time-chart');
   if(!liveSeries.length){host.textContent='暂无区间调用回执';updateRuntimeChartReadout(null);return;}
@@ -646,6 +653,9 @@ function applyRuntimeObservation(){
   if(key!==fleetKey){
     if(snapshot?.source_id!==data.sourceId){selected=null;pending=data.sourceId?null:'fit';savedCamera=null;}
     data=runtimeFleet(snapshot,workflowDefinition);fleetKey=key;render();
+  }else if(observation.status==='live'&&Date.parse(snapshot?.at)>Date.parse(data.snapshot?.at)){
+    data.snapshot=snapshot;
+    if(metricsOpen&&$('chart-range').value!=='all')renderRuntimeChart(true);
   }
   updateRuntime();
 }

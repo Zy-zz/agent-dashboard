@@ -29,7 +29,7 @@ USAGE = (
 )
 
 
-ASSIGNMENT_LIMIT = 6000
+ASSIGNMENT_LIMIT = 16_000
 ASSIGNMENT_SCAN_LIMIT = 64000
 ASSIGNMENT_BUDGET = 384 * 1024
 HIDDEN = "[已隐藏]"
@@ -58,7 +58,7 @@ INTERNAL_KEYS = {"environment", "environment_context", "config", "auth", "messag
 STRUCTURED_FENCE = re.compile(r"(?ims)^[ \t]*\x60{3}(?:json|ya?ml)\b[^\n]*\n(.*?)^[ \t]*\x60{3}[ \t]*(?=\n|\Z)")
 INTERNAL_KEY_LINE = re.compile(r"(?im)^[ \t]*[\"']?(?:environment(?:_context)?|config|auth|messages|history|system|developer|argv|stderr|stdout)[\"']?[ \t]*:")
 
-CONTROL_TEXT = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+CONTROL_TEXT = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 DISPLAY_LIMITS = {"title": 72, "summary": 200}
 DISPLAY_CHARS = re.compile(r"[A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]+")
@@ -201,12 +201,11 @@ def dispatch_text(parts):
         text = part.get("text")
         if not isinstance(text, str):
             return None
-        size += len(text) + 1
+        size += len(text) + (1 if text_parts else 0)
         if size > ASSIGNMENT_SCAN_LIMIT:
             return None
         text_parts.append(text)
     text = "\n".join(text_parts).replace("\r\n", "\n").replace("\r", "\n")
-    text = text.encode("utf-8", errors="replace").decode("utf-8")
     if not text.strip():
         return None
     # The runtime's composed launch input is not a dispatch, even if pasted into one.
@@ -430,7 +429,7 @@ def project(snapshot, workflow):
     budget = ASSIGNMENT_BUDGET
     for task in sorted(tasks, key=lambda task: task["created_at"] or "", reverse=True):
         if "assignment" in task:
-            size = len(json.dumps(task["assignment"], ensure_ascii=False).encode("utf-8", errors="replace"))
+            size = len(json_bytes(task["assignment"]))
             if size > budget:
                 del task["assignment"]
             else:
@@ -498,15 +497,15 @@ def collect(workflow, previous=None):
     return {"schema": SCHEMA, "status": status, "error": error, "checked_at": utc_now(), "snapshot": snapshot}
 
 
-def encode_state(state):
-    return (json.dumps(state, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+def json_bytes(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def publish(path, state):
-    encoded = encode_state(state)
+    encoded = json_bytes(state) + b"\n"
     if len(encoded) > MAX_STATE:
         state = {**state, "status": "failed", "error": "state_too_large", "snapshot": None}
-        encoded = encode_state(state)
+        encoded = json_bytes(state) + b"\n"
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as temp:
         pending = Path(temp.name)
         try:

@@ -28,6 +28,8 @@ const peerPattern = /^(?:governor|worker-[0-9]{2})$/;
 const taskPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hostPattern = /^zy-[a-z0-9-]{1,20}-[0-9]{2}$/;
 const runPattern = /^vasp-personal(?:-[a-z0-9-]{1,24})?$/;
+const assignmentCharLimit = 16_000;
+const assignmentReference = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/gi;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const has = (record, key) => Object.hasOwn(record, key);
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
@@ -307,7 +309,7 @@ export function runtimeAssignment(task,tasks){
   const original=task.type==='callback'?tasks.find(source=>source.type!=='callback'&&runtimeTaskId(source)===task.source_task_id&&
     source.owner===task.source_peer&&source.callback_peer===task.owner):task;
   const assignment=original?.assignment;
-  if(typeof assignment?.text!=='string'||!assignment.text.trim()||Array.from(assignment.text).length>6000)return null;
+  if(typeof assignment?.text!=='string'||!assignment.text.trim()||Array.from(assignment.text).length>assignmentCharLimit)return null;
   return {original,text:assignment.text,redacted:assignment.redacted===true,truncated:assignment.truncated===true};
 }
 
@@ -317,12 +319,13 @@ export function assignmentPreview(text){
   if(start<0)return {text:'',more:false};
   let end=start;
   while(end<lines.length&&end<start+3&&lines[end].trim())end++;
-  const paragraph=Array.from(lines.slice(start,end).join('\n'));
+  const excerpt=lines.slice(start,end).join('\n').replace(assignmentReference,'[技术引用省略]');
+  const paragraph=Array.from(excerpt);
   return {text:paragraph.slice(0,220).join(''),more:paragraph.length>220||lines.slice(end).some(line=>line.trim())};
 }
 
 function assignmentNotices(assignment){
-  return [assignment.redacted?'含已遮盖内容':'',assignment.truncated?'已截断':''].filter(Boolean).join(' · ');
+  return [assignment.redacted?'含已遮盖内容':'',assignment.truncated?'已截断至 16,000 个字符':''].filter(Boolean).join(' · ');
 }
 
 function assignmentCard(task,tasks){
@@ -431,7 +434,7 @@ export function runtimeTechnicalMarkup(kind, item, data){
     const notices=assignmentNotices(assignment);
     return `<p>派单来源 ${esc(author)} · ${esc(assignment.original.name)} · ${clock(assignment.original.created_at)}</p>`+
       (notices?`<p>${notices}</p>`:'')+
-      `<pre class="runtime-assignment-full" tabindex="0">${esc(assignment.text)}</pre>`;
+      `<pre class="runtime-assignment-full" tabindex="0"><span>${esc(assignment.text)}</span></pre>`;
   }
   if(kind==='task'){
     const callback=callbackReceipt(item,data.tasks);
