@@ -8,7 +8,9 @@ fn main() -> io::Result<()> {
         "style.css",
         "model.mjs",
         "layout.mjs",
+        "runtime.mjs",
         "app.js",
+        "workflow.json",
         "design.html",
         "design.css",
     ] {
@@ -16,26 +18,40 @@ fn main() -> io::Result<()> {
     }
     println!("cargo:rerun-if-changed=build.rs");
 
-    let css = fs::read_to_string(source.join("style.css"))?;
-    let model = fs::read_to_string(source.join("model.mjs"))?.replace("export ", "");
-    let layout = fs::read_to_string(source.join("layout.mjs"))?.replace("export ", "");
-    let app = fs::read_to_string(source.join("app.js"))?
-        .lines()
-        .filter(|line| !line.starts_with("import "))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let css = fs::read_to_string(source.join("style.css"))?.replace("\r\n", "\n");
+    let workflow = fs::read_to_string(source.join("workflow.json"))?
+        .replace("\r\n", "\n")
+        .replace('<', "\\u003c");
+    let mut scripts = Vec::new();
+    for name in ["model.mjs", "layout.mjs", "runtime.mjs", "app.js"] {
+        let script = fs::read_to_string(source.join(name))?
+            .lines()
+            .filter(|line| !line.starts_with("import "))
+            .map(|line| line.strip_prefix("export ").unwrap_or(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        scripts.push(script);
+    }
+    let scripts = scripts.join("\n");
     let html = fs::read_to_string(source.join("index.html"))?
+        .replace("\r\n", "\n")
         .replace(
             "<link rel=\"stylesheet\" href=\"style.css\">",
             &format!("<style>{css}</style>"),
         )
         .replace("<script type=\"module\" src=\"app.js\"></script>", "")
         .replace(
+            "id=\"workflow-definition\">[]</script>",
+            &format!("id=\"workflow-definition\">{workflow}</script>"),
+        )
+        .replace(
             "</body>",
-            &format!("<script type=\"module\">\n{model}\n{layout}\n{app}\n</script>\n</body>"),
+            &format!("<script type=\"module\">\n{scripts}\n</script>\n</body>"),
         );
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    fs::write(out.join("index.html"), &html)?;
     fs::write(
-        PathBuf::from(env::var("OUT_DIR").unwrap()).join("index.html"),
-        html,
+        out.join("live-index.html"),
+        html.replacen("data-runtime-mode=\"demo\"", "data-runtime-mode=\"live\"", 1),
     )
 }

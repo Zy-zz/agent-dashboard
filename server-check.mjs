@@ -1,52 +1,120 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {mkdtemp,readFile,rename,rmdir,unlink,utimes,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('.',import.meta.url));
 const binary=join(root,'target','release',process.platform==='win32'?'agent-dashboard.exe':'agent-dashboard');
-const directory=await mkdtemp(join(tmpdir(),'agent-dashboard-http-'));
-const child=spawn(binary,['--bind','127.0.0.1:0'],{cwd:directory,stdio:['ignore','pipe','pipe']});
-let stderr='';
-child.stderr.on('data',chunk=>{stderr+=chunk;});
-const lines=createInterface({input:child.stdout});
-let timer;
-try{
-  const base=await new Promise((resolve,reject)=>{
-    timer=setTimeout(()=>reject(new Error('Rust server startup timed out: '+stderr)),10000);
-    child.once('error',reject);
-    child.once('exit',code=>reject(new Error(`Rust server exited ${code}: ${stderr}`)));
-    lines.on('line',line=>{
-      const match=/^Agent Dashboard: (http:\/\/127\.0\.0\.1:\d+\/)$/.exec(line);
-      if(match)resolve(match[1]);
+const directory=await mkdtemp(join(root,'target','dashboard-http-check-'));
+const stateFile=join(directory,'runtime-state.json');
+const pending=join(directory,'.pending-state');
+
+async function withServer(args, check){
+  const child=spawn(binary,['--bind','127.0.0.1:0',...args],{cwd:directory,stdio:['ignore','pipe','pipe'],windowsHide:true});
+  let stderr='';
+  child.stderr.on('data',chunk=>{stderr+=chunk;});
+  const lines=createInterface({input:child.stdout});
+  let timer;
+  try{
+    const base=await new Promise((resolve,reject)=>{
+      timer=setTimeout(()=>reject(new Error('Rust server startup timed out: '+stderr)),10000);
+      child.once('error',reject);
+      child.once('exit',code=>reject(new Error(`Rust server exited ${code}: ${stderr}`)));
+      lines.on('line',line=>{
+        const match=/^Agent Dashboard: (http:\/\/127\.0\.0\.1:\d+\/)$/.exec(line);
+        if(match)resolve(match[1]);
+      });
     });
+    clearTimeout(timer);
+    await check(base);
+  }finally{
+    clearTimeout(timer);lines.close();
+    if(child.pid&&child.exitCode===null&&child.signalCode===null){
+      const exited=once(child,'exit');child.kill();await exited;
+    }
+  }
+}
+
+async function publish(state){
+  await writeFile(pending,JSON.stringify(state));
+  await rename(pending,stateFile);
+}
+
+try{
+  await withServer([],async base=>{
+    for(const [path,file,type] of [
+      ['','index.html','text/html; charset=utf-8'],
+      ['index.html','index.html','text/html; charset=utf-8'],
+      ['design.html','design.html','text/html; charset=utf-8'],
+      ['design.css','design.css','text/css; charset=utf-8']
+    ]){
+      const response=await fetch(base+path);
+      assert.equal(response.status,200,path);
+      assert.equal(response.headers.get('content-type'),type,path);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()),await readFile(join(root,'dist',file)),path);
+    }
+    const head=await fetch(base,{method:'HEAD'});
+    assert.equal(head.status,200);assert.equal(await head.text(),'');
+    assert.equal(Number(head.headers.get('content-length')),(await readFile(join(root,'dist','index.html'))).length);
+    for(const path of ['missing','Cargo.toml','src/app.js','api/runtime'])assert.equal((await fetch(base+path)).status,404,path);
+    assert.equal((await fetch(base,{method:'POST'})).status,405);
+    console.log('PASS: Rust HTTP assets, MIME types, HEAD, 404/405 and operation without an asset directory.');
   });
-  clearTimeout(timer);
-  for(const [path,file,type] of [
-    ['','index.html','text/html; charset=utf-8'],
-    ['index.html','index.html','text/html; charset=utf-8'],
-    ['design.html','design.html','text/html; charset=utf-8'],
-    ['design.css','design.css','text/css; charset=utf-8']
-  ]){
-    const response=await fetch(base+path);
-    assert.equal(response.status,200,path);
-    assert.equal(response.headers.get('content-type'),type,path);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()),await readFile(join(root,'dist',file)),path);
-  }
-  const head=await fetch(base,{method:'HEAD'});
-  assert.equal(head.status,200);assert.equal(await head.text(),'');
-  assert.equal(Number(head.headers.get('content-length')),(await readFile(join(root,'dist','index.html'))).length);
-  for(const path of ['missing','Cargo.toml','src/app.js'])assert.equal((await fetch(base+path)).status,404,path);
-  assert.equal((await fetch(base,{method:'POST'})).status,405);
-  console.log('PASS: Rust HTTP assets, MIME types, HEAD, 404/405 and operation without an asset directory.');
+
+  await withServer(['--runtime-state',stateFile],async base=>{
+    const endpoint=base+'api/runtime';
+    const check=async (code,status,error)=>{
+      const response=await fetch(endpoint);
+      assert.equal(response.status,code);
+      assert.equal(response.headers.get('content-type'),'application/json; charset=utf-8');
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+      const body=await response.json();
+      assert.equal(body.schema,'vasp-dashboard-runtime-v1');
+      assert.equal(body.status,status);
+      assert.equal(body.error,error);
+      return body;
+    };
+    for(const path of ['','index.html']){
+      const response=await fetch(base+path);
+      assert.equal(response.status,200);
+      assert.match(await response.text(),/<html lang="zh-CN" data-runtime-mode="live">/);
+    }
+    assert.equal((await check(503,'unavailable','state_missing')).snapshot,null);
+    const at=new Date().toISOString();
+    const snapshot={
+      at,source_id:'a2a:zy-windows-02:vasp-personal-initial',run_id:'vasp-personal-initial',protocol:'0.3.0',campaign_state:'active',
+      machine:{id:'a2a:zy-windows-02',name:'zy-windows-02',os:'Windows Server 2022'},
+      agents:[{id:'governor',role:'coordination'}],tasks:[],invocations:[],
+      gates:Object.fromEntries(Array.from({length:13},(_,i)=>[`P${i}`,{decision:'unknown',at:null,review_task_id:null,evidence:[]}])),
+    };
+    const state={schema:'vasp-dashboard-runtime-v1',status:'live',error:null,checked_at:at,snapshot};
+    await publish(state);
+    assert.deepEqual(await check(200,'live',null),state);
+    const head=await fetch(endpoint,{method:'HEAD'});
+    assert.equal(head.status,200);assert.equal(await head.text(),'');
+    assert.equal((await fetch(endpoint,{method:'POST'})).status,405);
+    assert.equal((await fetch(base+'runtime-state.json')).status,404);
+    assert.equal((await fetch(base+'api/runtime/extra')).status,404);
+    const query=await fetch(endpoint+'?file=Cargo.toml');
+    assert.deepEqual(await query.json(),state);
+    const old=new Date(Date.now()-60_000);
+    await utimes(stateFile,old,old);
+    assert.deepEqual((await check(200,'stale','collector_stale')).snapshot,snapshot);
+    await publish({...state,status:'unavailable',error:'source_unreachable'});
+    assert.deepEqual((await check(503,'unavailable','source_unreachable')).snapshot,snapshot);
+    await publish({...state,snapshot:{...snapshot,history:['fixture-disallowed-field']}});
+    assert.equal((await check(503,'failed','state_invalid')).snapshot,null);
+    await writeFile(stateFile,'invalid state fixture');
+    assert.equal((await check(503,'failed','state_invalid')).snapshot,null);
+    console.log('PASS: Rust live runtime route, reload, staleness, failure, isolation and read-only methods.');
+  });
 }finally{
-  clearTimeout(timer);lines.close();
-  if(child.pid&&child.exitCode===null&&child.signalCode===null){
-    const exited=once(child,'exit');child.kill();await exited;
+  for(const path of [pending,stateFile]){
+    await unlink(path).catch(error=>{if(error.code!=='ENOENT')throw error;});
   }
-  await rm(directory,{recursive:true,force:true});
+  await rmdir(directory);
 }

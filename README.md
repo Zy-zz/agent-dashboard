@@ -1,96 +1,87 @@
 # Agent Dashboard
 
-以流程关系图为核心的通用 Agent 工作台设计原型。一个节点代表一个角色，角色可包含多个执行实例；点击节点就在图内查看任务、状态、TPS、费用和从属关系。
+协作画布按机器、集群和角色显示 VASP 运行时。顶部「总流程」打开 P0–P12 的阶段依赖图。选中阶段后，固定详情区显示验收条件、前置阶段、已分配任务和证据引用。
 
-当前使用模拟数据，尚未连接真实 Agent 遥测、A2A 服务或 Antigravity。不同协作结构由数据表达，不提供手动切换协作模式或回放功能。
+## Mac 实时运行
 
-## 本地运行
-
-服务使用 Rust + Axum，页面和样式在编译时内嵌。运行编译后的程序不需要 Node.js、Python、外部资源目录或网络下载。
+由操作员在 Mac 执行。将 `dashboard-review.bundle` 放在 `$HOME/Downloads/`。以下命令使用一个新的 `$HOME/agent-dashboard-p0` 检出目录。
 
 ```sh
+dashboard_bundle="$HOME/Downloads/dashboard-review.bundle"
+dashboard_checkout="$HOME/agent-dashboard-p0"
+git clone --branch p0-runtime-dashboard "$dashboard_bundle" "$dashboard_checkout"
+git -C "$dashboard_checkout" bundle verify "$dashboard_bundle"
+git -C "$dashboard_checkout" rev-parse HEAD
+cd "$dashboard_checkout"
 cargo build --release --locked
-./target/release/agent-dashboard
+python3 -B "$dashboard_checkout/runtime_collector_check.py" -v
+npm run check
 ```
 
-打开 <http://127.0.0.1:8767/>。程序默认只监听本机；需要其他地址或端口时显式指定：
+采集器连接 Mac 的 `127.0.0.1:47820`。如果尚未建立转发，使用已配置的 Windows SSH 主机别名。以下示例将该别名设为 `zy-windows-02`。
 
 ```sh
-./target/release/agent-dashboard --bind 127.0.0.1:8768
+dashboard_ssh_host=zy-windows-02
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:47820:127.0.0.1:47820 "$dashboard_ssh_host"
 ```
 
-运行时只需复制对应平台的 `agent-dashboard` 可执行文件。macOS、Linux 和 Windows 需要各自编译；源码和前端资源相同。
+在第二个终端启动 Python 3.9+ 标准库采集器。
 
-## 开发与检查
+```sh
+dashboard_checkout="$HOME/agent-dashboard-p0"
+dashboard_data="$HOME/.local/state/agent-dashboard"
+mkdir -p "$dashboard_data"
+python3 -B "$dashboard_checkout/runtime_collector.py" --state "$dashboard_data/runtime-state.json"
+```
 
-构建需要 Rust 工具链；前端检查额外需要 Node.js 20+。无第三方 JavaScript 依赖，无需安装 npm 包。
+在第三个终端启动实时看板。监听地址为 `127.0.0.1:8767`。
+
+```sh
+dashboard_checkout="$HOME/agent-dashboard-p0"
+dashboard_data="$HOME/.local/state/agent-dashboard"
+"$dashboard_checkout/target/release/agent-dashboard" --runtime-state "$dashboard_data/runtime-state.json"
+```
+
+打开 <http://127.0.0.1:8767/>。检查源状态和 UTC 快照时间、`zy-windows-02` 的 Governor 与四个 Worker、调用回执、任务与回调。点击「总流程」并选择 P0、P12，检查 13 个阶段、12 条依赖线、九个计划中阶段及固定详情区。将浏览器中的验收决定与 CLI 任务状态核对。
+
+另一个终端可用以下命令核对运行时接口的状态和来源。
+
+```sh
+curl -sS http://127.0.0.1:8767/api/runtime | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d.get("snapshot") or {}; print(d["status"], d.get("error"), s.get("source_id"), s.get("at"))'
+```
+
+启动新的采集器需要现有状态目录。可用 `--once` 执行一次采集。采集器每五秒从 Windows 来源读取一次，并原子替换状态文件。快照或采集文件老于 30 秒时显示过期。来源不可用或采集失败时，界面标记最近成功的快照为历史数据。空状态时保留完整流程定义，授权阶段的验收状态为未知。
+
+## 读数和证据
+
+- `GET /api/runtime` 在显式指定 `--runtime-state FILE` 后启用，并只读取启动参数指定的采集文件。实时模式限定为回环地址。运行时响应禁止缓存。
+- `vasp-dashboard-runtime-v1` 包含源和采集时间、带命名空间的机器与运行、角色标识、任务摘要、验收决定以及调用回执中的模型与令牌计数。采集器核对流程定义和授权范围。P4–P12 为计划中。
+- 证据区展示制品 ID、标准调用回执路径以及允许的阶段证据引用。文本输出、消息内容、访问配置和凭据由 Windows 运行时保管。证据引用以纯文本显示。
+- 模型与推理力度根据调用回执标注为已请求或已验证。回调接收任务关联原任务 ID。仅有目标时展示目标和观测状态。
+- CLI 提交、执行、完成和验收决定分别显示。验收状态来自 Governor 的阶段 gate。运行时提供令牌计数，TPS 与美元费用显示为未知。
+
+## 静态示例与开发检查
+
+默认命令继续提供静态示例。页面、样式和示例资源在编译时内嵌，运行可执行文件所需的服务端依赖只有本机文件。
 
 ```sh
 cargo run --locked
-npm run check
+cargo run --locked -- --bind 127.0.0.1:8768
 npm run build
+npm run check
 ```
 
-`check` 执行 JavaScript 语法、数据与布局约束检查、Rust CLI 测试与真实 HTTP 服务检查，并导出 `dist/`。`build` 将内嵌资源导出为静态页面；也可以直接使用：
+`npm run build` 导出静态示例。构建结果 `dist/index.html` 可作为本地文件直接打开。`npm run dev` 和 `npm run preview` 分别运行 debug 和 release 服务。
+
+`npm run check` 需要 Node.js 20+ 和 Rust。它执行示例数据与布局检查、运行时数据及流程图检查、Rust CLI 测试、静态导出和真实 Rust HTTP 检查。下列独立命令可在没有 Rust 的环境中运行。
 
 ```sh
-./target/release/agent-dashboard --export dist
+node --check src/app.js
+node --check src/runtime.mjs
+node --check server-check.mjs
+node check.mjs
+node runtime-check.mjs
+python3 -B runtime_collector_check.py -v
 ```
 
-`build.rs` 从 `src/` 打包 HTML、CSS 和原生 JavaScript。修改界面后需停止旧服务并重新运行 `cargo run`，再刷新浏览器；不引入额外热更新进程。
-
-`dist/index.html` 仍可直接打开，设计依据由同目录的 `design.html` 和 `design.css` 提供。`npm run dev` 与 `npm run preview` 分别启动 debug 和 release Rust 服务。
-
-## 轻量实现范围
-
-Rust 负责资源打包、单程序启动与 HTTP 服务；浏览器继续使用现有原生 HTML / SVG / JavaScript 画布。当前没有前端框架、内嵌浏览器引擎、数据库服务或后台轮询。
-
-服务只有 Axum 和 Tokio 两个直接 Rust 依赖，默认禁用其多余特性；使用单线程异步运行时。release 开启体积优化、thin LTO、符号剥离。服务进程、页面传输和浏览器绘图的开销应分别测量；具体本地结果见 `verification.json`。
-
-2026-11-26 本机 macOS ARM64 release 实测：可执行文件 831,072 字节（0.793 MiB）；提供内嵌页面后，三次 `ps` RSS 采样均为 1,808 KiB（约 1.77 MiB）。这是服务进程快照，不包含浏览器内存，也不是并发负载测试或跨平台保证。页面资源仍为原有 108,478 字节，三份导出文件与重构前逐字节一致。
-
-真实多机器上报、指标聚合和增量推送尚未接入；当前数据仍来自前端模拟场景。
-
-## 已实现
-
-- 多机器画布：机器 → 集群 → 角色分组，点击机器标题定位；同机支持多个集群，同一角色身份可跨集群复用。
-- 角色关系画布：平移、缩放、适应视图、机器 / 集群 / 角色 / 任务搜索与关系图层。
-- 实心彩色角色小徽标；成功、完成和已验收使用绿松石色，进行中使用蓝色；受阻、失败和异常使用红色预警，选中无关节点时告警保持可见。
-- 跨机关系标记和来源 / 去向详情；按机器与集群独立汇总任务、实例和费用。
-- 图内展开：任务状态、验收条件、依赖、模拟证据、执行实例、职责与用量。
-- 语义区分：从属、通信、任务依赖、计划移交，以及已验收与待验收任务。
-- TPS 与费用悬浮图：拖动、方向键移动、关闭、时间点选择，以及 5 分钟 / 15 分钟 / 全程 / 自定义时间范围。
-- 明确的数据口径：调用按 ID 去重，已计价费用与未知费用分开，缺失 TPS 历史保留为空。
-- 角色重命名和浮窗位置本地保存；动画遵循系统减少动态效果偏好。
-
-窄屏默认保留可读的节点大小，适应画布可查看全部机器，点击节点再放大查看详情。
-
-配色参考 [Saint Laurent 官网](https://www.ysl.com/en-us)的黑白层次，使用炭黑、骨白与暖灰作为主体，群青与黄铜色用于小面积数据和身份标记，红色保留给告警。
-
-节点 TPS 表示最近一次模型调用的生成速率；时间图 TPS 表示所选范围内已采集分钟的平均输出吞吐。二者口径不同。浮窗汇总全部机器，聚焦机器只调整视图。时间范围仅筛选指标，不改变当前任务状态。
-
-## 代码结构
-
-| 路径 | 内容 |
-| --- | --- |
-| `src/index.html` | 页面结构与图标操作入口 |
-| `src/app.js` | 画布、节点详情、动画和浮窗交互 |
-| `src/style.css` | 界面样式与响应式规则 |
-| `src/model.mjs` | 模拟角色、实例、任务、调用和指标聚合 |
-| `src/layout.mjs` | 角色布局、几何插值和镜头插值 |
-| `src/design.html` | 功能设计、指标口径、接入契约及调研来源 |
-| `src/main.rs` | Rust 单程序、内嵌资源、HTTP 服务与静态导出 |
-| `build.rs` | 使用 Rust 标准库打包页面，无 Python 构建依赖 |
-| `Cargo.toml` / `Cargo.lock` | 最小 Rust 依赖、固定版本与 release 配置 |
-| `check.mjs` | 数据、布局、指标和时间范围检查 |
-| `server-check.mjs` | 无资源目录启动、HTTP 内容、MIME、HEAD 与错误路由检查 |
-| `dist/` | 可直接查看的构建结果，随源码提交 |
-| `verification.json` | 设计阶段的本地浏览器验证记录 |
-
-## 接入边界
-
-目前按机器横向、集群与角色纵向排列，支持任意角色名称、同机多集群与空集群。复杂关系使用启发式连线路由；大量机器和复杂交叉图仍需进一步优化布局。现有模拟场景验证多种组织方式，但不等于已经实现对应运行时适配器。
-
-默认入口为 `fleetScenario()`，示例含 3 台模拟机器、3 个集群、7 个角色、8 个实例与 13 项任务。机器在线状态也是模拟值。后续从 `src/model.mjs` 的模拟数据入口替换为运行时数据；角色、执行实例、任务、模型调用与关系应保留独立标识，并保存 `machine_id`、`cluster_id` 和 `run_id`。适配器需将机器本地 ID 映射为全局唯一 ID，防止跨机重名与重复计费。通用接入契约见设计依据中的「接入契约」。未知用量和未计价费用应继续保留未知状态。
-
-该仓库只包含工作台设计与前端原型，不包含原有本地看板、运行凭据或外部服务部署。
+Windows 运行了 Node 语法和状态检查、Python 采集器测试和本地真实快照验证。Mac 的 Rust 构建、HTTP 测试和浏览器验证待操作员提供证据。`verification.json` 记录既有示例的验证。

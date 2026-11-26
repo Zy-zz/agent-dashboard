@@ -11,6 +11,6 @@
     "dev": "cargo run --locked",
     "build": "cargo run --release --locked -- --export dist",
     "preview": "cargo run --release --locked",
-    "check": "node --check src/app.js && node check.mjs && cargo test --locked && cargo run --release --locked -- --export dist && node server-check.mjs"
+    "check": "node --check src/app.js && node check.mjs && node runtime-check.mjs && cargo test --locked && cargo run --release --locked -- --export dist && node server-check.mjs"
   }
 }

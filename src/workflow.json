@@ -1,0 +1,130 @@
+[
+  {
+    "id": "P0",
+    "name": "运行环境与看板接入",
+    "criterion": "确认模型、只读总管、A2A调用与真实看板，完整流程可点击查看。",
+    "depends": [],
+    "phase": "准备",
+    "authorized": true
+  },
+  {
+    "id": "P1",
+    "name": "双界面原版取证",
+    "criterion": "分别建立 p4vasp 0.3.30 与 VESTA 3.5.8 的窗口、菜单、字段、快捷键与截图台账。",
+    "depends": [
+      "P0"
+    ],
+    "phase": "准备",
+    "authorized": true
+  },
+  {
+    "id": "P2",
+    "name": "全功能与兼容矩阵",
+    "criterion": "列出固定版本的全部能力族，以及各文件读入、编辑、求解、写出、原版读回、重启的验证状态。",
+    "depends": [
+      "P1"
+    ],
+    "phase": "准备",
+    "authorized": true
+  },
+  {
+    "id": "P3",
+    "name": "计算路线可行性",
+    "criterion": "建立 QE/GPAW 的可复核选型、赝势与参数映射边界及首批小体系实测计划。实际未运行的项目保留未验证。",
+    "depends": [
+      "P2"
+    ],
+    "phase": "准备",
+    "authorized": true
+  },
+  {
+    "id": "P4",
+    "name": "领域模型与持久化",
+    "criterion": "晶胞、原子、约束、采样、网格和结果来源统一建模，原子保存与跨进程恢复。",
+    "depends": [
+      "P3"
+    ],
+    "phase": "实现",
+    "authorized": false
+  },
+  {
+    "id": "P5",
+    "name": "VASP 文件编解码",
+    "criterion": "优先 POSCAR/CONTCAR、INCAR、KPOINTS 与真实结果格式；独立解析与原版读回。",
+    "depends": [
+      "P4"
+    ],
+    "phase": "实现",
+    "authorized": false
+  },
+  {
+    "id": "P6",
+    "name": "独立计算垂直闭环",
+    "criterion": "原版仅用于对照，复刻运行时以独立内核完成真实计算与结果生成。",
+    "depends": [
+      "P5"
+    ],
+    "phase": "实现",
+    "authorized": false
+  },
+  {
+    "id": "P7",
+    "name": "p4vasp 1:1 界面",
+    "criterion": "保持原版布局、菜单、Applet、对话框和交互，完成结构及结果分析闭环。",
+    "depends": [
+      "P6"
+    ],
+    "phase": "实现",
+    "authorized": false
+  },
+  {
+    "id": "P8",
+    "name": "VESTA 1:1 界面",
+    "criterion": "保持原版窗口、工具栏、属性对话框、结构与体数据操作。",
+    "depends": [
+      "P7"
+    ],
+    "phase": "实现",
+    "authorized": false
+  },
+  {
+    "id": "P9",
+    "name": "核心专业工作流",
+    "criterion": "弛豫、收敛、能带、态密度、轨迹和体数据的完整实测回放。",
+    "depends": [
+      "P8"
+    ],
+    "phase": "收敛与交付",
+    "authorized": false
+  },
+  {
+    "id": "P10",
+    "name": "高阶能力扩展",
+    "criterion": "自旋、SOC、DFT+U、杂化泛函、NEB、声子、MD 和响应，逐项立项与验收。",
+    "depends": [
+      "P9"
+    ],
+    "phase": "收敛与交付",
+    "authorized": false
+  },
+  {
+    "id": "P11",
+    "name": "独立差分与视觉验收",
+    "criterion": "科学差分、阴性对照、双 GUI 回放、独立文件读回、跨进程重开与审查。",
+    "depends": [
+      "P10"
+    ],
+    "phase": "收敛与交付",
+    "authorized": false
+  },
+  {
+    "id": "P12",
+    "name": "Windows 自用交付",
+    "criterion": "便捷启动、离线依赖、重启恢复、性能边界、版本与交接记录。",
+    "depends": [
+      "P11"
+    ],
+    "phase": "收敛与交付",
+    "authorized": false
+  }
+]
