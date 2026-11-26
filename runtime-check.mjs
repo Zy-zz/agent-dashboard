@@ -98,6 +98,27 @@ assert.ok(!shortCard.includes(shortCommit));
 assert.ok(shortCard.includes('Keep deadbeef and 20261126.'));
 assert.ok(runtimeTechnicalMarkup('assignment',shortTask,shortFleet).includes('<span>'+shortText+'</span>'));
 const longCommit='d'.repeat(40), exactTimestamp='2026-11-26T12:06:05.123Z';
+
+const comparedCommit='a73495fb';
+const diffRange=`git diff ${shortCommit}..${comparedCommit}`;
+const evidenceLog=String.raw`C:\Users\Administrator\vasp-control\mac-check-${shortCommit}.log`;
+const reviewDate='Review 20261126 as a date.';
+const omitted='[技术引用省略]';
+for(const [text,preview] of [
+  [diffRange,`git diff ${omitted}..${omitted}`],
+  [`git diff ${longCommit}...${shortCommit}.`,`git diff ${omitted}...${omitted}.`],
+  [`git diff ${shortCommit} ${comparedCommit}`,`git diff ${omitted} ${omitted}`],
+  [`git diff -- ${shortCommit}`,`git diff -- ${shortCommit}`],
+  [evidenceLog,evidenceLog.replace(shortCommit,omitted)],
+  ['mac-collector-54018604.log',`mac-collector-${omitted}.log`],
+  [`mac-final-proof-${comparedCommit}.json`,`mac-final-proof-${omitted}.json`],
+  [`sample-mac-check-${shortCommit}.log`,`sample-mac-check-${shortCommit}.log`],
+  [reviewDate,reviewDate],
+])assert.deepEqual(assignmentPreview(text),{text:preview,more:false});
+
+const exactReferenceText=[diffRange,evidenceLog,reviewDate,longCommit].join('\n');
+const referenceTask={...named,assignment:{text:exactReferenceText,redacted:false,truncated:false}};
+assert.ok(runtimeTechnicalMarkup('assignment',referenceTask,fleet).includes('<span>'+exactReferenceText+'</span>'));
 const promptStart=`\nCompare ${worker}, ${longCommit}, and ${exactTimestamp}.`;
 const promptEnd='\n\nFinal line.';
 const fullText=promptStart+'\u{1F9EA}'.repeat(16_000-promptStart.length-promptEnd.length)+promptEnd;
