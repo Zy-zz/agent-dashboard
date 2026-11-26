@@ -162,7 +162,9 @@ enum PricingSource {
 #[serde(deny_unknown_fields)]
 struct Pricing {
     source: PricingSource,
-    cache_mtime_ms: Option<u64>,
+    catalog_updated_ms: Option<u64>,
+    #[serde(rename = "cache_mtime_ms", skip_serializing)]
+    _legacy_cache_mtime_ms: Option<u64>,
     rates: BTreeMap<String, [f64; 3]>,
 }
 
@@ -231,7 +233,7 @@ fn safe_task_text(value: &str, limit: usize) -> bool {
 fn validate_pricing(snapshot: &mut Snapshot) {
     let (pricing, invocations) = (&mut snapshot.pricing, &mut snapshot.invocations);
     if let Some(table) = pricing.as_mut() {
-        table.cache_mtime_ms = table.cache_mtime_ms.filter(|value| *value <= 8_640_000_000_000_000);
+        table.catalog_updated_ms = table.catalog_updated_ms.filter(|value| *value <= 8_640_000_000_000_000);
         table.rates.retain(|model, rates| {
             model.len() <= 64
                 && model.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte))

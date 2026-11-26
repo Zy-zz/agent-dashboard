@@ -1,6 +1,7 @@
 """Focused tests for the scoped P0 collector contract."""
 
 import json
+import os
 import plistlib
 import sys
 import tempfile
@@ -303,17 +304,20 @@ class CollectorCheck(unittest.TestCase):
         }
         source["invocations"] = [second, first, dict(second)]
         rates = [0.000002, 0.000010, 0.0000001]
+        updated = 1_795_657_473.497391
         model = "gpt-6.2-sol"
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
             path = Path(directory) / "fixture-prices.plist"
             with patch.object(collector, "fetch_snapshot", return_value=source):
                 self.assertNotIn("pricing", collector.collect(WORKFLOW, flowline_prices=path)["snapshot"])
-                path.write_bytes(plistlib.dumps({model: rates, "gpt-6.2": [1, 1, 1]}, fmt=plistlib.FMT_BINARY))
+                path.write_bytes(plistlib.dumps({"updated": updated, "rates": {model: rates, "gpt-6.2": [1, 1, 1]}},
+                                                fmt=plistlib.FMT_BINARY))
+                os.utime(path, (updated - 300, updated - 300))
                 priced = collector.collect(WORKFLOW, flowline_prices=path)
                 self.assertEqual(priced["status"], "live")
                 snapshot = priced["snapshot"]
                 self.assertEqual(snapshot["pricing"], {
-                    "source": "flowline_local_plist", "cache_mtime_ms": path.stat().st_mtime_ns // 1_000_000,
+                    "source": "flowline_local_plist", "catalog_updated_ms": 1_795_657_473_497,
                     "rates": {model: rates},
                 })
                 calls = snapshot["invocations"]
@@ -323,10 +327,20 @@ class CollectorCheck(unittest.TestCase):
                 self.assertEqual(calls[1]["attribution"]["basis"], "session_delta")
                 self.assertNotIn(str(path), json.dumps(snapshot))
 
-                path.write_bytes(plistlib.dumps({"rates": {model: [0.000004, rates[1], rates[2]]}}))
+                changed_rates = {model: [0.000004, rates[1], rates[2]]}
+                replacement = path.with_name("replacement.plist")
+                replacement.write_bytes(plistlib.dumps({"updated": updated + 60, "rates": changed_rates}))
+                replacement.replace(path)
                 changed = collector.collect(WORKFLOW, flowline_prices=path)["snapshot"]
+                self.assertEqual(changed["pricing"]["catalog_updated_ms"], 1_795_657_533_497)
                 self.assertAlmostEqual(changed["invocations"][0]["estimated_usd"], 0.0000704, places=12)
                 self.assertAlmostEqual(changed["invocations"][1]["estimated_usd"], 0.0000888, places=12)
+                for stamp in ({}, {"updated": True}, {"updated": "invalid"}, {"updated": float("nan")}, {"updated": -1}):
+                    with self.subTest(metadata=stamp):
+                        path.write_bytes(plistlib.dumps({**stamp, "rates": changed_rates}, fmt=plistlib.FMT_BINARY))
+                        no_time = collector.collect(WORKFLOW, flowline_prices=path)["snapshot"]
+                        self.assertIsNone(no_time["pricing"]["catalog_updated_ms"])
+                        self.assertAlmostEqual(no_time["invocations"][0]["estimated_usd"], 0.0000704, places=12)
                 source["invocations"] = [first, {**second, "usage": [{"input_tokens": 34, "output_tokens": 7}]}]
                 partial = collector.collect(WORKFLOW, flowline_prices=path)["snapshot"]["invocations"]
                 self.assertIn("estimated_usd", partial[0])
@@ -339,10 +353,15 @@ class CollectorCheck(unittest.TestCase):
                 source["invocations"] = [first]
                 for row in ([float("nan"), 1, 1], [1, float("inf"), 1], [1, 1, -1], [1, 1, True], [1, 1]):
                     with self.subTest(invalid=row):
-                        path.write_bytes(plistlib.dumps({model: row}, fmt=plistlib.FMT_BINARY))
+                        path.write_bytes(plistlib.dumps({"updated": updated, "rates": {model: row}}, fmt=plistlib.FMT_BINARY))
                         unusable = collector.collect(WORKFLOW, flowline_prices=path)
                         self.assertEqual(unusable["status"], "live")
                         self.assertNotIn("estimated_usd", unusable["snapshot"]["invocations"][0])
+                for wrong_table in ({"prices": {model: rates}}, {"rates": [rates]}):
+                    path.write_bytes(plistlib.dumps({"updated": updated, **wrong_table}))
+                    wrong_shape = collector.collect(WORKFLOW, flowline_prices=path)
+                    self.assertEqual(wrong_shape["status"], "live")
+                    self.assertNotIn("pricing", wrong_shape["snapshot"])
                 path.write_bytes(b"invalid fixture plist")
                 malformed = collector.collect(WORKFLOW, flowline_prices=path)
                 self.assertEqual(malformed["status"], "live")

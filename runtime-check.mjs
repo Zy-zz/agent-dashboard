@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
   callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
-  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
+  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
 } from './src/runtime.mjs';
 
 const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -179,7 +179,7 @@ assert.deepEqual(stats.counts.cached_input_tokens,{count:2,total:0});
 assert.deepEqual(stats.counts.output_tokens,{count:2,total:6});
 assert.deepEqual(runtimeChartSeries(samples,null,now).map(point=>point.rate),[1,null,null,null]);
 const rates=[0.000002,0.000010,0.0000001];
-const pricing={source:'flowline_local_plist',cache_mtime_ms:now,rates:{'gpt-6.2-sol':rates}};
+const pricing={source:'flowline_local_plist',catalog_updated_ms:1795657473497,rates:{'gpt-6.2-sol':rates}};
 const pricedCall={...firstCall,estimated_usd:0.000058};
 const simultaneous={...firstCall,peer:'governor',reference:receipt+'-simultaneous',estimated_usd:0.000058};
 const serial={...simultaneous,reference:receipt+'-serial',started_at:at,finished_at:new Date(now+3000).toISOString()};
@@ -205,6 +205,9 @@ assert.match(plot,/<path d="M[^"]+ L[^"]+" stroke="#[A-F0-9]+" class="runtime-ch
 assert.match(plot,/runtime-chart-partial/);
 assert.match(plot,/含工具与等待/);
 assert.match(plot,/API 等值 USD 估算/);
+assert.match(plot,/价表更新 2026-11-26T01:44:33\.497Z/);
+const missingTime={...pricing,catalog_updated_ms:null,cache_mtime_ms:now};
+assert.match(runtimeUsageReadout(runtimeUsageStats([pricedCall]),missingTime).costTitle,/价表更新时间未知/);
 assert.doesNotMatch(plot,/缓存读取（含于输入）/);
 const gapCall={...missingTiming,started_at:at,finished_at:new Date(now+6000).toISOString()};
 assert.match(runtimeChartPlot(runtimeChartTracks(runtimeChartSeries([pricedCall,gapCall]),fleet.roles,'all'),440,pricing).markup,/runtime-chart-gap/);

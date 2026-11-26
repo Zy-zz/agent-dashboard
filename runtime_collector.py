@@ -432,7 +432,7 @@ def read_flowline_prices(path):
         return None
     if not isinstance(document, dict):
         return None
-    table = document.get("prices", document.get("rates", document))
+    table = document.get("rates")
     if not isinstance(table, dict):
         return None
     rates = {
@@ -440,12 +440,13 @@ def read_flowline_prices(path):
         if match(model, MODEL) and len(model) <= 64 and isinstance(row, list) and len(row) == 3
         and all(type(rate) in (int, float) and 0 <= rate <= sys.float_info.max for rate in row)
     }
-    cache_time = metadata.st_mtime_ns // 1_000_000
-    return rates, cache_time if 0 <= cache_time <= 8_640_000_000_000_000 else None
+    updated = document.get("updated")
+    catalog_time = round(updated * 1000) if type(updated) in (int, float) and 0 <= updated <= 8_640_000_000_000 else None
+    return rates, catalog_time
 
 
 def project_estimates(calls, price_table):
-    rates, cache_time = price_table
+    rates, catalog_time = price_table
     used = {}
     for call in calls:
         model = call["verified_model"]
@@ -461,7 +462,7 @@ def project_estimates(calls, price_table):
         if math.isfinite(estimate):
             call["estimated_usd"] = estimate
             used[model] = row
-    return {"source": "flowline_local_plist", "cache_mtime_ms": cache_time, "rates": used}
+    return {"source": "flowline_local_plist", "catalog_updated_ms": catalog_time, "rates": used}
 
 
 def project(snapshot, workflow):

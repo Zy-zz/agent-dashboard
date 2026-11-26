@@ -981,9 +981,9 @@ function countsMarkup(tokens){
 }
 
 function runtimeUsageReadout(stats,pricing){
-  const cache=pricing?.cache_mtime_ms;
-  const priceTime=Number.isSafeInteger(cache)&&cache>=0&&cache<=8_640_000_000_000_000
-    ?' · 缓存 '+new Date(cache).toISOString():'';
+  const updated=pricing?.catalog_updated_ms;
+  const priceTime=Number.isSafeInteger(updated)&&updated>=0&&updated<=8_640_000_000_000_000
+    ?' · 价表更新 '+new Date(updated).toISOString():' · 价表更新时间未知';
   const estimated=Number.isFinite(stats.cost);
   return {rate:runtimeRateValue(stats.rate),
     cost:estimated?(stats.priced<stats.count?'部分 ':'≈ ')+estimateAmount(stats.cost):'未知',
