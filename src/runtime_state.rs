@@ -11,7 +11,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const SCHEMA: &str = "vasp-dashboard-runtime-v1";
+pub const VASP_SCHEMA: &str = "vasp-dashboard-runtime-v1";
+pub const ALTIUM_SCHEMA: &str = "altium-dashboard-runtime-v1";
 const MAX_STATE: u64 = 2 * 1024 * 1024;
 const MAX_ASSIGNMENT_CHARS: usize = 16_000;
 const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -79,6 +80,22 @@ struct Machine {
 struct Agent {
     id: String,
     role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_observed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tps: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timed_responses: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priced_responses: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -258,7 +275,7 @@ fn validate_pricing(snapshot: &mut Snapshot) {
     }
 }
 
-fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
+fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
     let file = open_state(path)?;
     let modified = file.metadata()?.modified()?;
     let mut bytes = Vec::new();
@@ -267,12 +284,16 @@ fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "state exceeds size limit"));
     }
     let mut state: State = serde_json::from_slice(&bytes)?;
-    let valid_gates = state.snapshot.as_ref().map_or(true, |snapshot| {
+    let valid_snapshot = state.snapshot.as_ref().map_or(true, |snapshot| {
+        if schema == ALTIUM_SCHEMA {
+            return snapshot.machine.id == "a2a:zy-windows-01"
+                && snapshot.gates.is_empty() && snapshot.invocations.is_empty();
+        }
         snapshot.gates.len() == 13
             && (0..13).all(|stage| snapshot.gates.contains_key(&format!("P{stage}")))
     });
-    if state.schema != SCHEMA
-        || !valid_gates
+    if state.schema != schema
+        || !valid_snapshot
         || (matches!(state.status, Health::Live | Health::Stale) && state.snapshot.is_none())
     {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid runtime state"));
@@ -297,9 +318,9 @@ fn from_file(path: &Path) -> io::Result<(State, SystemTime)> {
     Ok((state, modified))
 }
 
-fn missing(status: Health, error: Fault) -> State {
+fn missing(schema: &str, status: Health, error: Fault) -> State {
     State {
-        schema: SCHEMA.into(),
+        schema: schema.into(),
         status,
         error: Some(error),
         checked_at: None,
@@ -307,13 +328,13 @@ fn missing(status: Health, error: Fault) -> State {
     }
 }
 
-fn load(path: &Path) -> State {
-    let (mut state, modified) = match from_file(path) {
+fn load(path: &Path, schema: &str) -> State {
+    let (mut state, modified) = match from_file(path, schema) {
         Ok(result) => result,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return missing(Health::Unavailable, Fault::StateMissing);
+            return missing(schema, Health::Unavailable, Fault::StateMissing);
         }
-        Err(_) => return missing(Health::Failed, Fault::StateInvalid),
+        Err(_) => return missing(schema, Health::Failed, Fault::StateInvalid),
     };
     if matches!(state.status, Health::Live)
         && modified.elapsed().is_ok_and(|elapsed| elapsed > STALE_AFTER)
@@ -324,10 +345,10 @@ fn load(path: &Path) -> State {
     state
 }
 
-pub async fn response(path: PathBuf) -> Response {
-    let state = tokio::task::spawn_blocking(move || load(&path))
+pub async fn response(path: PathBuf, schema: &'static str) -> Response {
+    let state = tokio::task::spawn_blocking(move || load(&path, schema))
         .await
-        .unwrap_or_else(|_| missing(Health::Failed, Fault::StateInvalid));
+        .unwrap_or_else(|_| missing(schema, Health::Failed, Fault::StateInvalid));
     let status = match state.status {
         Health::Live | Health::Stale => StatusCode::OK,
         Health::Unavailable | Health::Failed => StatusCode::SERVICE_UNAVAILABLE,

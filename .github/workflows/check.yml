@@ -16,5 +16,6 @@ jobs:
         with:
           node-version: '20'
       - uses: dtolnay/rust-toolchain@stable
+      - run: python3 -B runtime_collector_check.py
       - run: npm run check
       - run: git diff --exit-code -- dist

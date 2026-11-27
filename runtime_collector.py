@@ -535,10 +535,10 @@ def project(snapshot, workflow):
     }
 
 
-def fetch_snapshot():
-    connection = http.client.HTTPConnection("127.0.0.1", 47820, timeout=4)
+def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        connection.request("GET", "/runtime/snapshot", headers={"Accept": "application/json"})
+        connection.request("GET", path, headers={"Accept": "application/json"})
         response = connection.getresponse()
         if response.status != 200:
             raise InvalidSnapshot("source_http")
@@ -550,9 +550,9 @@ def fetch_snapshot():
         connection.close()
 
 
-def collect(workflow, previous=None, flowline_prices=None):
+def observe(load_snapshot, previous, schema=SCHEMA):
     try:
-        snapshot = project(fetch_snapshot(), workflow)
+        snapshot = load_snapshot()
     except OSError:
         status, error, snapshot = "unavailable", "source_unreachable", previous
     except InvalidSnapshot as exc:
@@ -567,6 +567,12 @@ def collect(workflow, previous=None, flowline_prices=None):
             status, error = "stale", "source_stale"
         elif age < -STALE_SECONDS:
             status, error = "stale", "source_clock"
+    return {"schema": schema, "status": status, "error": error, "checked_at": utc_now(), "snapshot": snapshot}
+
+
+def collect(workflow, previous=None, flowline_prices=None):
+    state = observe(lambda: project(fetch_snapshot(), workflow), previous)
+    snapshot = state["snapshot"]
     if snapshot is not None:
         price_table = read_flowline_prices(flowline_prices)
         if price_table is not None or "pricing" in snapshot:
@@ -575,7 +581,7 @@ def collect(workflow, previous=None, flowline_prices=None):
             snapshot["invocations"] = calls
             if price_table is not None:
                 snapshot["pricing"] = project_estimates(calls, price_table)
-    return {"schema": SCHEMA, "status": status, "error": error, "checked_at": utc_now(), "snapshot": snapshot}
+    return {**state, "snapshot": snapshot}
 
 
 def json_bytes(value):
@@ -600,17 +606,11 @@ def publish(path, state):
     return state
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state", required=True, type=Path, help="local JSON file shared with the dashboard")
-    parser.add_argument("--flowline-prices", type=Path, metavar="FILE", help="read-only local Flowline price plist")
-    parser.add_argument("--once", action="store_true", help="publish one observation and exit")
-    args = parser.parse_args()
-    workflow = json.loads(WORKFLOW.read_text(encoding="utf-8"))
+def run_collector(parser, args, observe_state):
     last_snapshot = None
     try:
         while True:
-            state = publish(args.state, collect(workflow, last_snapshot, args.flowline_prices))
+            state = publish(args.state, observe_state(last_snapshot))
             last_snapshot = state["snapshot"]
             if args.once:
                 return 0 if state["status"] == "live" else 1
@@ -619,6 +619,21 @@ def main():
         return 0
     except OSError:
         parser.exit(1, "Could not publish the runtime state file.\n")
+
+
+def collector_parser(description):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--state", required=True, type=Path, help="local JSON file shared with the dashboard")
+    parser.add_argument("--once", action="store_true", help="publish one observation and exit")
+    return parser
+
+
+def main():
+    parser = collector_parser(__doc__)
+    parser.add_argument("--flowline-prices", type=Path, metavar="FILE", help="read-only local Flowline price plist")
+    args = parser.parse_args()
+    workflow = json.loads(WORKFLOW.read_text(encoding="utf-8"))
+    return run_collector(parser, args, lambda previous: collect(workflow, previous, args.flowline_prices))
 
 
 if __name__ == "__main__":

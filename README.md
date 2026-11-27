@@ -1,6 +1,6 @@
 # Agent Dashboard
 
-协作画布按机器、集群和角色显示 VASP 运行时。顶部「总流程」打开 P0–P12 的阶段依赖图。选中阶段后，固定详情区显示验收条件、前置阶段、已分配任务和证据引用。
+协作画布按机器、集群和角色显示 VASP 与可选的 Altium 运行时。顶部「总流程」打开 VASP P0–P12 的阶段依赖图。选中阶段后，固定详情区显示验收条件、前置阶段、已分配任务和证据引用。
 
 ## Mac 实时运行
 
@@ -46,6 +46,22 @@ dashboard_data="$HOME/.local/state/agent-dashboard"
 
 打开 <http://127.0.0.1:8767/>。检查源状态和 UTC 快照时间、`zy-windows-02` 的 Governor 与四个 Worker、调用回执、任务与回调。点击「总流程」并选择 P0、P5、P7、P12，检查 13 个阶段、12 条依赖线、五个计划中阶段及固定详情区。核对 P4 → P5 → P6 → P7 的依赖。将浏览器中的验收决定与 CLI 任务状态核对。
 
+### 接入 Altium
+
+在原 Altium 看板 <http://127.0.0.1:8765/> 可用的 Mac 上，另开终端采集 `zy-windows-01` 的角色、任务和用量摘要。启动看板时加入两份状态文件。
+
+```sh
+python3 -B "$dashboard_checkout/altium_collector.py" --state "$dashboard_data/altium-state.json"
+```
+
+```sh
+"$dashboard_checkout/target/release/agent-dashboard" \
+  --runtime-state "$dashboard_data/runtime-state.json" \
+  --altium-state "$dashboard_data/altium-state.json"
+```
+
+两个来源独立显示状态。Altium 角色卡上的 TPS 和费用沿用源看板按角色提供的记录，缺失计时显示「未知」，部分计价显示已计价小计。顶部的 Altium 链接打开项目进度及请求历史。总流程和用量图读取 VASP 的阶段和回执。
+
 另一个终端可用以下命令核对运行时接口的状态和来源。
 
 ```sh
@@ -66,7 +82,7 @@ curl -sS http://127.0.0.1:8767/api/runtime | python3 -c 'import json,sys; d=json
 
 ## 调用用量与手势验证
 
-展开角色后可以核对已归因的输入、缓存读取、输出和推理令牌。缓存读取属于输入，推理属于输出。收起的卡片仅显示角色、状态、TPS 和 Cost。顶部的任务计数来自 CLI 状态。当前阶段取依赖已验收的首个待验收授权阶段，验收阶段计数直接取自 gate。Windows 目前使用 Codex CLI 0.172.0，`turn.completed.usage` 取会话累计字段。采集器按调用回执路径去重，仅使用最后一条累计样本。明确的新会话使用该次回执用量。恢复会话要求同一角色、线程、模型及推理力度，以及同一个角色紧邻且已结束的可比回执。已有会话的用量用相邻累计差值逐字段计算。计数回退、缺少基线、无法确认归属或存在已知缺失回执时保留空值。CLI 版本或用量导出语义变更后应重新核对口径。[Codex 0.172.0 JSONL 导出实现](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L110-L119)
+展开角色后，卡片顶部一行显示模型、推理力度和证据状态。VASP 角色详情中还可以核对已归因的输入、缓存读取、输出和推理令牌。缓存读取属于输入，推理属于输出。收起的卡片仅显示角色、状态、TPS 和 Cost。顶部的任务计数来自 CLI 状态。当前阶段取依赖已验收的首个待验收授权阶段，验收阶段计数直接取自 gate。Windows 目前使用 Codex CLI 0.172.0，`turn.completed.usage` 取会话累计字段。采集器按调用回执路径去重，仅使用最后一条累计样本。明确的新会话使用该次回执用量。恢复会话要求同一角色、线程、模型及推理力度，以及同一个角色紧邻且已结束的可比回执。已有会话的用量用相邻累计差值逐字段计算。计数回退、缺少基线、无法确认归属或存在已知缺失回执时保留空值。CLI 版本或用量导出语义变更后应重新核对口径。[Codex 0.172.0 JSONL 导出实现](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L110-L119)
 
 TPS 用已完成回执的可归因输出除以匹配调用区间的并集时长。重叠时间只计一次，用时包含工具和等待。用量图以选择范围内的回执时间为横轴，TPS 与 Cost 累计到所选点。可切换「全部」、「各 Agent」或单个 Agent。空心点表示部分覆盖，虚线空心点表示缺少当前读数。悬停或聚焦可查看回执时间、口径与覆盖次数。
 

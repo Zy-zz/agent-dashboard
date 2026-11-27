@@ -107,6 +107,9 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
   font-size:.75rem;
 }
 .runtime-source code,.runtime-source time {overflow-wrap:anywhere}
+.runtime-source-item {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}
+.runtime-source-item + .runtime-source-item {border-left:1px solid #45413D;padding-left:12px}
+.runtime-source-item a {color:#E8D6B8;text-decoration:underline;text-underline-offset:2px}
 .source-health {color:#F1DEC0}
 .source-health.live {color:var(--success-on-dark)}
 .source-health.stale {color:#F1C780}
@@ -198,8 +201,9 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 }
 
 .edge-arrow {fill:#B7AEA2;fill:context-stroke}
-.runtime-card-usage {display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 8px;padding:6px 0 0;font-size:.6875rem;color:#57504B}
+.runtime-card-usage {display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 8px;padding:6px 12px;font-size:.6875rem;color:#57504B}
 .runtime-card-usage > span:first-child b {color:#35529B}
+.runtime-card-model {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 12px 7px;font-size:.6875rem;color:#57504B}
 .runtime-counts {display:flex;flex-wrap:wrap;gap:2px 10px}
 .runtime-counts b {font-variant-numeric:tabular-nums}
 .runtime-tech-button {padding:3px 6px;margin-top:3px;border:1px solid #A59B8D;border-radius:4px;font-size:.6875rem;color:#49423B}
@@ -737,7 +741,7 @@ function roleEdgeRoute(from,to,fromMachine,toMachine,{between=false,feedback=fal
 
 function rolePositionKey(data, role){
   const cluster=data.clusters.find(item=>item.id===role.cluster_id);
-  return JSON.stringify([data.sourceId??data.mode,role.run_id??cluster?.run_id??data.meta.code,role.machine_id,role.id]);
+  return JSON.stringify([role.sourceId??data.sourceId??data.mode,role.run_id??cluster?.run_id??data.meta.code,role.machine_id,role.id]);
 }
 
 function readRolePositions(serialized){
@@ -758,6 +762,10 @@ function resetRolePositions(data, saved){
     for(const key of saved.keys())if(key.startsWith(scope))saved.delete(key);
   }else{
     for(const role of data.roles)saved.delete(rolePositionKey(data,role));
+  }
+  if(data.altium){
+    const scope=JSON.stringify([data.altium.source_id,data.altium.run_id]).slice(0,-1)+',';
+    for(const key of saved.keys())if(key.startsWith(scope))saved.delete(key);
   }
 }
 
@@ -812,6 +820,7 @@ function movedRoleEdgeRoute(from,to,cards,feedback){
 }
 
 const runtimeSchema = 'vasp-dashboard-runtime-v1';
+const altiumSchema = 'altium-dashboard-runtime-v1';
 const staleMs = 30_000;
 const healthLabels = {loading:'正在连接',live:'实时',stale:'数据已过期',unavailable:'来源不可用',failed:'采集失败',demo:'静态示例'};
 const errorLabels = {
@@ -1077,21 +1086,25 @@ function runtimeChartPlot(tracks,width,pricing){
   return {points,markup:`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="按已完成回执累计的 TPS 与估算 Cost"><title>TPS · Cost</title>${svg}</svg>${hits}`};
 }
 
-function validRuntimeSnapshot(snapshot) {
-  if (!snapshot || !stamp(snapshot.at) || !hostPattern.test(snapshot.machine?.name) || !runPattern.test(snapshot.run_id)) return false;
+function validRuntimeSnapshot(snapshot, schema) {
+  if (!snapshot || !stamp(snapshot.at) || !hostPattern.test(snapshot.machine?.name) || typeof snapshot.run_id!=='string') return false;
+  const altium=schema===altiumSchema;
+  if (altium ? snapshot.machine.name!=='zy-windows-01'||!snapshot.run_id.startsWith('altium-personal-')||!taskPattern.test(snapshot.run_id.slice('altium-personal-'.length))
+    : !runPattern.test(snapshot.run_id)) return false;
   const machineId = `a2a:${snapshot.machine.name}`;
   return snapshot.machine.id === machineId && snapshot.source_id === `${machineId}:${snapshot.run_id}` &&
     Array.isArray(snapshot.agents) && snapshot.agents.some(agent => agent?.id === 'governor') &&
     snapshot.agents.every(agent => peerPattern.test(agent?.id)) &&
     Array.isArray(snapshot.tasks) && snapshot.tasks.every(task => taskPattern.test(task?.id) && peerPattern.test(task.owner) && Array.isArray(task.artifact_ids)) &&
     Array.isArray(snapshot.invocations) && snapshot.invocations.every(call => peerPattern.test(call?.peer) && taskPattern.test(call.task_id) && stamp(call.started_at) && typeof call.reference==='string' && Array.isArray(call.usage)) &&
-    snapshot.gates && Array.from({length:13}, (_, i) => snapshot.gates[`P${i}`]).every(gate => gate && has(gateLabels, gate.decision) && Array.isArray(gate.evidence));
+    snapshot.gates && (altium ? Object.keys(snapshot.gates).length===0 && snapshot.invocations.length===0 :
+      Array.from({length:13}, (_, i) => snapshot.gates[`P${i}`]).every(gate => gate && has(gateLabels, gate.decision) && Array.isArray(gate.evidence)));
 }
 
-function runtimeObservation(state, previous = null, now = Date.now()) {
+function runtimeObservation(state, previous = null, now = Date.now(), schema=runtimeSchema) {
   if (state === undefined) return {status:'unavailable',error:'dashboard_unreachable',checked_at:null,snapshot:previous};
-  const valid = state?.schema === runtimeSchema && ['live','stale','unavailable','failed'].includes(state.status) &&
-    (state.snapshot === null || validRuntimeSnapshot(state.snapshot)) &&
+  const valid = state?.schema === schema && ['live','stale','unavailable','failed'].includes(state.status) &&
+    (state.snapshot === null || validRuntimeSnapshot(state.snapshot,schema)) &&
     (state.snapshot !== null || ['unavailable','failed'].includes(state.status));
   if (!valid) return {status:'failed',error:'state_invalid',checked_at:null,snapshot:previous};
   const observation = {status:state.status,error:state.error,checked_at:state.checked_at,snapshot:state.snapshot ?? previous};
@@ -1105,7 +1118,7 @@ function runtimeObservation(state, previous = null, now = Date.now()) {
   return observation;
 }
 
-async function fetchRuntime(fetcher, previous, now) {
+async function fetchRuntime(fetcher, previous, now, schema=runtimeSchema) {
   let response;
   try {
     response = await fetcher();
@@ -1114,7 +1127,7 @@ async function fetchRuntime(fetcher, previous, now) {
   }
   if (!response.ok && response.status !== 503) return {status:'failed',error:'dashboard_http',checked_at:null,snapshot:previous};
   try {
-    const observation = runtimeObservation(await response.json(), previous, now);
+    const observation = runtimeObservation(await response.json(), previous, now, schema);
     if (response.status === 503 && ['live','stale'].includes(observation.status)) {
       return {status:'failed',error:'state_invalid',checked_at:null,snapshot:previous};
     }
@@ -1124,13 +1137,13 @@ async function fetchRuntime(fetcher, previous, now) {
   }
 }
 
-function runtimeStatusMarkup(observation) {
+function runtimeStatusMarkup(observation, source='') {
   const {snapshot,checked_at,status,error} = observation;
   const label = has(healthLabels, status) ? healthLabels[status] : healthLabels.failed;
   const errorLabel = has(errorLabels, error) ? errorLabels[error] : '';
   const sourceTime = status === 'live' ? '源时间' : '最近快照';
   return `<strong class="source-health ${esc(status)}">${label}</strong>${errorLabel ? `<span>${errorLabel}</span>` : ''}` +
-    (snapshot ? `<code>${esc(snapshot.source_id)}</code><span>${sourceTime} ${clock(snapshot.at)}</span>` : '') +
+    (snapshot ? `<code title="${esc(snapshot.source_id)}">${esc(source||snapshot.source_id)}</code><span>${sourceTime} ${clock(snapshot.at)}</span>` : '') +
     (checked_at ? `<span>采集时间 ${clock(checked_at)}</span>` : '');
 }
 
@@ -1149,7 +1162,7 @@ function runtimeTaskTitle(task, stages=new Map()){
   return name&&action[task.type] ? `${action[task.type]}${name}` : task.stage&&action[task.type] ? `${action[task.type]} ${task.stage} 阶段工作` : '任务名称未提供';
 }
 
-function describeTasks(records, definition){
+function describeTasks(records, definition, offset=0){
   const stages=new Map(definition.map(stage=>[stage.id,stage.name]));
   const recordsById=new Map(records.map(task=>[task.id,task]));
   return records.map((task,uiIndex)=>{
@@ -1160,7 +1173,7 @@ function describeTasks(records, definition){
       if(task.type==='callback'&&source?.owner===task.source_peer&&source)name=`接收「${runtimeTaskTitle(source,stages)}」的回调`;
       if(task.type==='review'&&reviewed?.stage===task.stage&&reviewed)name=`独立审查「${runtimeTaskTitle(reviewed,stages)}」`;
     }
-    return {...task,uiIndex,task_id:task.id,name,description:safeDisplay(task.summary,200)};
+    return {...task,uiIndex:offset+uiIndex,task_id:task.id,name,description:safeDisplay(task.summary,200)};
   });
 }
 
@@ -1171,43 +1184,50 @@ function roleState(tasks){
   return {state:current?(has(states,current.state)?states[current.state]:'unknown'):'idle',task:current?.name??'暂无任务'};
 }
 
-function runtimeFleet(snapshot, definition=[]){
-  const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??'VASP'},
-    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,workflow:definition};
-  if(!snapshot)return data;
+function runtimeFleet(snapshot, definition=[], altium=null){
+  const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??(altium?'Altium':'VASP')},
+    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,workflow:definition};
+  if(snapshot)appendRuntime(data,snapshot,definition,false);
+  if(altium)appendRuntime(data,altium,[],true);
+  return data;
+}
+
+function appendRuntime(data,snapshot,definition,altium){
   const machine={...snapshot.machine,status:'online',os:snapshot.machine.os??'系统未知'};
   const source=snapshot.source_id;
-  const cluster={id:source,machine_id:machine.id,name:'VASP 个人复刻',runtime:`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
+  const cluster={id:source,machine_id:machine.id,name:altium?'Altium Personal':'VASP 个人复刻',runtime:altium?'A2A':`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
   const roleId=peer=>`${source}:role:${peer}`;
   data.machines.push(machine);
   data.clusters.push(cluster);
-  data.calls=uniqueRuntimeCalls(snapshot.invocations).map((call,uiIndex)=>({...call,uiIndex}));
-  data.tasks=describeTasks(snapshot.tasks,definition).sort((a,b)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).map(task=>({
+  const receipts=uniqueRuntimeCalls(snapshot.invocations).map((call,uiIndex)=>({...call,uiIndex}));
+  const records=describeTasks(snapshot.tasks,definition,data.tasks.length).sort((a,b)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).map(task=>({
     ...task,id:`${source}:task:${task.id}`,role:roleId(task.owner),cluster_id:cluster.id,run_id:snapshot.run_id,
   }));
+  data.calls.push(...receipts);
+  data.tasks.push(...records);
   for(const peer of snapshot.agents){
     const id=roleId(peer.id);
-    const tasks=data.tasks.filter(task=>task.owner===peer.id);
-    const calls=data.calls.filter(call=>call.peer===peer.id).sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
+    const tasks=records.filter(task=>task.owner===peer.id);
+    const calls=receipts.filter(call=>call.peer===peer.id).sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
     const state=roleState(tasks);
     data.roles.push({
       id,peer:peer.id,name:peer.id,initial:peer.id==='governor'?'G':peer.id.slice(-2),
       brief:peer.role??'职责未知',kind:has(roleMarks,peer.role)?roleMarks[peer.role]:'build',
       runtime:cluster.runtime,machine_id:machine.id,cluster_id:cluster.id,calls,tasks,...state,
+      ...(altium?{altium:peer,sourceId:source}:{}),
     });
     data.agents.push({id:`${source}:agent:${peer.id}`,role_id:id,alias:peer.id,state:state.state,machine_id:machine.id,cluster_id:cluster.id});
   }
   const peers=new Set(snapshot.agents.map(peer=>peer.id));
   const links=new Map();
-  for(const task of [...data.tasks].reverse()){
+  for(const task of [...records].reverse()){
     if(task.source_peer===task.owner||!peers.has(task.source_peer)||!peers.has(task.owner))continue;
     const callback=task.type==='callback';
     const kind=callback?'message':'delegates';
     const key=`${task.source_peer}:${task.owner}:${kind}`;
     links.set(key,{from:roleId(task.source_peer),to:roleId(task.owner),kind,label:callback?'完成回调':'任务分派',feedback:callback,taskName:task.name});
   }
-  data.edges=[...links.values()];
-  return data;
+  data.edges.push(...links.values());
 }
 
 function callbackReceipt(task,tasks){
@@ -1310,9 +1330,16 @@ function runtimeTaskList(tasks,allTasks){
   }).join('')}</ul>`;
 }
 function callLabel(call){
-  if(call?.verified_model&&call.verified_effort)return `${call.verified_model} · ${call.verified_effort} · 已验证`;
+  if(call?.verified_model)return `${call.verified_model} · ${call.verified_effort??'力度未知'} · 已验证`;
   if(call?.requested_model||call?.requested_effort)return `${call.requested_model??'模型未知'} · ${call.requested_effort??'力度未知'} · 已请求`;
   return '模型与力度未知';
+}
+
+function altiumUsage(agent){
+  const readout=runtimeUsageReadout({rate:agent.tps,cost:agent.cost_usd,
+    count:agent.response_count??0,measured:agent.timed_responses??0,priced:agent.priced_responses??0});
+  return {...readout,rateTitle:`Altium 源看板记录 · 已计时 ${agent.timed_responses??'未知'} / ${agent.response_count??'未知'} 次响应`,
+    costTitle:`${costBasis} · Altium 源看板价表 · ${agent.priced_responses??'未知'} / ${agent.response_count??'未知'} 次已计价`};
 }
 
 function usageProvenanceLabel(call){
@@ -1343,28 +1370,33 @@ function runtimeSummaryMarkup(data){
   const authorized=data.workflow.filter(stage=>stage.authorized);
   const passed=authorized.filter(stage=>gates[stage.id]?.decision==='passed').length;
   const current=authorized.find(stage=>gates[stage.id]?.decision!=='passed'&&stage.depends.every(id=>gates[id]?.decision==='passed'));
-  const completed=data.tasks.filter(task=>task.state==='completed').length;
+  const tasks=data.tasks.filter(task=>task.cluster_id===data.snapshot.source_id);
+  const completed=tasks.filter(task=>task.state==='completed').length;
   const readout=runtimeUsageReadout(runtimeUsageStats(data.calls),pricing);
   const stageDetails=current?current.name+' · '+gateLabels[gates[current.id]?.decision??'unknown']:'等待授权阶段';
   return `<span title="${esc(stageDetails)}">当前阶段 <strong>${esc(current?.id??'—')}</strong></span>`+
     `<span class="summary-accepted" title="按流程验收决定计数">验收阶段 <strong>${passed}/${data.workflow.length}</strong></span>`+
-    `<span title="已完成 CLI 任务">任务 <strong>${completed}/${data.tasks.length}</strong></span>${runtimeMetricsMarkup(readout)}`;
+    `<span title="已完成 CLI 任务">任务 <strong>${completed}/${tasks.length}</strong></span>${runtimeMetricsMarkup(readout)}`;
 }
 
 function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}){
   const state=role.state==='completed'?'已完成':roleLabels[role.state];
-  const {tasks}=role,pricing=data.snapshot.pricing;
+  const {tasks,altium}=role,pricing=data.snapshot?.pricing;
+  const allTasks=data.tasks.filter(task=>task.cluster_id===role.cluster_id);
+  const model=altium?(altium.model?[altium.model,altium.effort,altium.model_observed?'已观测':'已配置'].filter(Boolean).join(' · '):'模型未知'):
+    callLabel(role.calls.find(call=>call.verified_model||call.requested_model||call.requested_effort));
   const details=expanded?`<div class="node-inline runtime-node-detail">`+
-    `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,data.tasks)}</section>`+
-    `<section class="node-section section-usage"><h3 class="node-section-title">调用与用量</h3>${runtimeCalls(role.calls,pricing)}</section></div>`:'';
+    `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,allTasks)}</section>`+
+    (altium?'':`<section class="node-section section-usage"><h3 class="node-section-title">调用与用量</h3>${runtimeCalls(role.calls,pricing)}</section>`)+`</div>`:'';
   const overview=showTasks&&!expanded?`<div class="overview-tasks">${tasks.map(task=>
-    `<div class="runtime-overview-task"><button type="button" class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>${identityButton('task',task,data.tasks)}</div>`).join('')}</div>`:'';
-  const readout=runtimeUsageReadout(runtimeUsageStats(role.calls),pricing);
+    `<div class="runtime-overview-task"><button type="button" class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>${identityButton('task',task,allTasks)}</div>`).join('')}</div>`:'';
+  const readout=altium?altiumUsage(altium):runtimeUsageReadout(runtimeUsageStats(role.calls),pricing);
   return `<article class="flow-node runtime-role state-${role.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${related?'':'unrelated'} ${matched?'':'search-miss'}" `+
     `data-role-id="${esc(role.id)}" style="--role-accent:${color.accent};--role-line:${color.line}" aria-label="${esc(role.name)} 角色">`+
     `<button class="node-trigger" data-open-role="${esc(role.id)}" aria-expanded="${expanded}" aria-label="${esc(role.name)} 角色详情">`+
     `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}" title="${esc(roleLabels[role.state]+' · '+role.brief)}">${state}</span></div>`+
-    `<div class="runtime-card-usage">${runtimeMetricsMarkup(readout)}</div></button>`+
+    `<div class="runtime-card-usage">${runtimeMetricsMarkup(readout)}</div>`+
+    (expanded?`<div class="runtime-card-model" title="${esc(model)}">模型 <b>${esc(model)}</b></div>`:'')+'</button>'+
     (expanded?'<button class="node-close" data-close-node aria-label="收起角色详情">×</button>'+details:overview)+'</article>';
 }
 
@@ -1374,8 +1406,9 @@ function techFields(fields){
 }
 
 function runtimeTechnicalMarkup(kind, item, data){
+  const tasks=data.tasks.filter(task=>task.cluster_id===item.cluster_id);
   if(kind==='assignment'){
-    const assignment=runtimeAssignment(item,data.tasks);
+    const assignment=runtimeAssignment(item,tasks);
     if(!assignment)return '<p>派单指令不可用</p>';
     const author=assignment.original.source_peer??'来源未知';
     const notices=assignmentNotices(assignment);
@@ -1384,8 +1417,8 @@ function runtimeTechnicalMarkup(kind, item, data){
       `<pre class="runtime-assignment-full" tabindex="0"><span>${esc(assignment.text)}</span></pre>`;
   }
   if(kind==='task'){
-    const callback=callbackReceipt(item,data.tasks);
-    const calls=data.calls.filter(call=>call.task_id===runtimeTaskId(item));
+    const callback=callbackReceipt(item,tasks);
+    const calls=item.cluster_id===data.snapshot?.source_id?data.calls.filter(call=>call.task_id===runtimeTaskId(item)):[];
     return techFields([['任务 ID',runtimeTaskId(item)],['来源任务 ID',item.source_task_id],
       ['回调接收任务 ID',callback&&runtimeTaskId(callback)],['被审查任务 ID',item.review_of_task_id],
       ['结果制品 ID',item.artifact_ids.join('\n')],['调用回执',calls.map(call=>call.reference).join('\n')]]);
@@ -1465,11 +1498,13 @@ const compact=n=>n>=1000?(n/1000).toFixed(1)+'k':String(n);
 const shortStates={running:'运行中',waiting:'等待',completed:'已结束',blocked:'受阻',failed:'失败',error:'异常',queued:'待开始',submitted:'待验收',accepted:'已验收'};
 const markers={accepted:'✓',submitted:'◌',running:'◔',blocked:'!',queued:'·'};
 const liveMode=document.documentElement.dataset.runtimeMode==='live';
+const altiumEnabled=document.documentElement.dataset.altium==='live';
 let data=liveMode?runtimeFleet(null):fleetScenario();
 const workflowDefinition=JSON.parse($('workflow-definition').textContent);
 const workflowCompact=matchMedia('(max-width: 600px)');
 let observation={status:liveMode?'loading':'demo',snapshot:null};
-let fleetKey=null,workflowSelection='P0',workflowGraphMarkup='',workflowDetailMarkup='';
+let altiumObservation=altiumEnabled?{status:'loading',snapshot:null}:null;
+let fleetKey=null,altiumFleetKey=null,workflowSelection='P0',workflowGraphMarkup='',workflowDetailMarkup='';
 let selected=null,showTasks=false,query='',rendering=false;
 const positionsKey='agent-dashboard-role-positions-v1';
 let manualPositions=new Map(),autoLayout=null;
@@ -1498,7 +1533,7 @@ function render(){
   $('run-code').textContent=data.meta.code;
   $('graph-count').textContent=`${data.machines.length} 机器 / ${data.clusters.length} 集群 / ${data.roles.length} 角色 / ${data.agents.length} 实例`;
   if(liveMode){
-    $('runtime-empty').hidden=!!data.snapshot;
+    $('runtime-empty').hidden=!!data.machines.length;
     $('run-summary').innerHTML=runtimeSummaryMarkup(data);
   }else{
     const s=summary(data),tp=throughput(data,1),issues=data.roles.filter(roleHasIssue);
@@ -1902,7 +1937,7 @@ function updateRuntimeChartReadout(index){
 }
 function renderRuntimeLegend(){
   const host=$('runtime-chart-legend');
-  const choices=runtimeChartChoices(data.roles);
+  const choices=runtimeChartChoices(data.roles.filter(role=>!role.altium));
   if(!choices.some(item=>item.id===liveChartScope)){liveChartScope='all';liveChartPin=null;}
   const signature=JSON.stringify(choices);
   if(host.dataset.choices!==signature){
@@ -1918,7 +1953,7 @@ function renderRuntimeChart(skipIfUnchanged=false){
   liveSeries=next;
   renderRuntimeLegend();
   const host=$('time-chart');
-  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,data.roles,liveChartScope),Math.max(140,host.clientWidth),data.snapshot?.pricing);
+  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,data.roles.filter(role=>!role.altium),liveChartScope),Math.max(140,host.clientWidth),data.snapshot?.pricing);
   liveChartPoints=plot.points;
   const pin=liveChartPoints.findIndex(point=>point.key===liveChartPin);
   if(pin<0)liveChartPin=null;
@@ -1974,7 +2009,8 @@ try{const saved=JSON.parse(localStorage.getItem('agent-dashboard-chart-position'
 const from=$('chart-from'),to=$('chart-to');
 if(liveMode){
   $('metrics-dock').hidden=true;$('metrics-dock').classList.add('runtime-live-chart');
-  $('metrics-dock').setAttribute('aria-label','Agent TPS 与估算 Cost');$('metrics-dock').querySelector('h2').textContent='Agent TPS 与估算 Cost';
+  const chartTitle=(altiumEnabled?'VASP · ':'')+'Agent TPS 与估算 Cost';
+  $('metrics-dock').setAttribute('aria-label',chartTitle);$('metrics-dock').querySelector('h2').textContent=chartTitle;
   $('runtime-chart-legend').hidden=false;
   $('metrics-dock').querySelector('.chart-window-icon').title='Agent 用量趋势';
   $('chart-cost').textContent='未知';$('chart-cost-unit').textContent='USD';
@@ -2068,7 +2104,7 @@ function openRuntimeTechnical(trigger){
   if(!entry)return false;
   const [kind,key]=entry;
   const item=kind==='task'||kind==='assignment'?data.tasks.find(task=>task.uiIndex===Number(key)):kind==='call'?data.calls.find(call=>call.uiIndex===Number(key)):
-    workflowStages(workflowDefinition,data.snapshot,data.tasks).find(stage=>stage.id===key);
+    workflowStages(workflowDefinition,data.snapshot,vaspTasks()).find(stage=>stage.id===key);
   if(!item)return false;
   hideIdentity();technicalTrigger=trigger;
   $('runtime-technical-title').textContent=kind==='assignment'?'派单指令':item.name??'调用技术详情';
@@ -2081,16 +2117,18 @@ technicalDialog.addEventListener('close',()=>{
   const focus=technicalTrigger?.isConnected?technicalTrigger:document.querySelector('#workflow-graph [aria-pressed=true]');
   focus?.focus({preventScroll:true});technicalTrigger=null;
 });
+function vaspTasks(){return data.tasks.filter(task=>task.cluster_id===data.snapshot?.source_id);}
 function renderWorkflow(){
   $('workflow-source').innerHTML=runtimeStatusMarkup(observation);
-  const stages=workflowStages(workflowDefinition,data.snapshot,liveMode?data.tasks:[]);
+  const tasks=liveMode?vaspTasks():[];
+  const stages=workflowStages(workflowDefinition,data.snapshot,tasks);
   const graphMarkup=workflowDiagram(stages,workflowSelection,workflowCompact.matches?3:5);
   if(graphMarkup!==workflowGraphMarkup){
     const focusStage=document.activeElement?.dataset.workflowStage;
     workflowGraph.innerHTML=graphMarkup;workflowGraphMarkup=graphMarkup;
     if(focusStage)workflowGraph.querySelector(`[data-workflow-stage="${focusStage}"]`)?.focus({preventScroll:true});
   }
-  const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),liveMode?data.tasks:[]);
+  const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),tasks);
   if(detailMarkup!==workflowDetailMarkup){workflowPane.innerHTML=detailMarkup;workflowDetailMarkup=detailMarkup;}
   if(idTooltipTrigger&&!idTooltipTrigger.isConnected)hideIdentity();
 }
@@ -2106,7 +2144,10 @@ workflowGraph.addEventListener('click',event=>{
 workflowCompact.addEventListener('change',()=>{if(workflowDialog.open)renderWorkflow();});
 
 function updateRuntime(){
-  const markup=runtimeStatusMarkup(observation);
+  const markup=altiumObservation?
+    `<span class="runtime-source-item"><b>VASP</b>${runtimeStatusMarkup(observation,observation.snapshot?.machine.name)}</span>`+
+    `<span class="runtime-source-item"><a href="http://127.0.0.1:8765/" title="打开 Altium 项目进度">Altium</a>${runtimeStatusMarkup(altiumObservation,'zy-windows-01')}</span>`:
+    runtimeStatusMarkup(observation);
   const status=$('runtime-source');status.hidden=false;
   if(status.innerHTML!==markup)status.innerHTML=markup;
   if(workflowDialog.open)renderWorkflow();
@@ -2115,10 +2156,13 @@ function applyRuntimeObservation(){
   if(activePointer!==null){runtimeDeferred=true;return;}
   runtimeDeferred=false;
   const snapshot=observation.snapshot;
+  const altium=altiumObservation?.snapshot;
   const key=snapshot?JSON.stringify({...snapshot,at:null}):null;
-  if(key!==fleetKey){
+  const altiumKey=altium?JSON.stringify({...altium,at:null}):null;
+  if(key!==fleetKey||altiumKey!==altiumFleetKey){
     if(snapshot?.source_id!==data.sourceId){selected=null;pending=data.sourceId?null:'fit';savedCamera=null;}
-    data=runtimeFleet(snapshot,workflowDefinition);fleetKey=key;render();
+    if(altium?.source_id!==data.altium?.source_id&&!selected)pending='fit';
+    data=runtimeFleet(snapshot,workflowDefinition,altium);fleetKey=key;altiumFleetKey=altiumKey;render();
   }else if(observation.status==='live'&&Date.parse(snapshot?.at)>Date.parse(data.snapshot?.at)){
     data.snapshot=snapshot;
     if(metricsOpen&&$('chart-range').value!=='all')renderRuntimeChart(true);
@@ -2128,7 +2172,11 @@ function applyRuntimeObservation(){
 async function refreshRuntime(){
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),4500);
-  observation=await fetchRuntime(()=>fetch('/api/runtime',{cache:'no-store',signal:controller.signal}),observation.snapshot);
+  const request=path=>fetch(path,{cache:'no-store',signal:controller.signal});
+  [observation,altiumObservation]=await Promise.all([
+    fetchRuntime(()=>request('/api/runtime'),observation.snapshot),
+    altiumEnabled?fetchRuntime(()=>request('/api/runtime/altium'),altiumObservation.snapshot,undefined,altiumSchema):null,
+  ]);
   clearTimeout(timeout);
   applyRuntimeObservation();setTimeout(refreshRuntime,5000);
 }

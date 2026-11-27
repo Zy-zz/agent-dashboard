@@ -106,6 +106,9 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
   font-size:.75rem;
 }
 .runtime-source code,.runtime-source time {overflow-wrap:anywhere}
+.runtime-source-item {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}
+.runtime-source-item + .runtime-source-item {border-left:1px solid #45413D;padding-left:12px}
+.runtime-source-item a {color:#E8D6B8;text-decoration:underline;text-underline-offset:2px}
 .source-health {color:#F1DEC0}
 .source-health.live {color:var(--success-on-dark)}
 .source-health.stale {color:#F1C780}
@@ -197,8 +200,9 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 }
 
 .edge-arrow {fill:#B7AEA2;fill:context-stroke}
-.runtime-card-usage {display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 8px;padding:6px 0 0;font-size:.6875rem;color:#57504B}
+.runtime-card-usage {display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 8px;padding:6px 12px;font-size:.6875rem;color:#57504B}
 .runtime-card-usage > span:first-child b {color:#35529B}
+.runtime-card-model {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 12px 7px;font-size:.6875rem;color:#57504B}
 .runtime-counts {display:flex;flex-wrap:wrap;gap:2px 10px}
 .runtime-counts b {font-variant-numeric:tabular-nums}
 .runtime-tech-button {padding:3px 6px;margin-top:3px;border:1px solid #A59B8D;border-radius:4px;font-size:.6875rem;color:#49423B}

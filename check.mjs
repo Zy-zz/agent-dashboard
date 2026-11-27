@@ -186,7 +186,7 @@ const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:sele
   setTimeout:fn=>{const id=++seq;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),
   data:tinyFleet,graph:baseLayout,autoLayout:baseLayout,camera:{...initialCamera},cameraTarget:null,cameraFrame:null,
   pending:null,savedCamera:null,layoutFrame:null,layoutAnimation:null,drag:null,rendering:false,ignoreClick:false,selected:null,renameRole:null,
-  fleetKey:null,workflowDefinition:[],observation:{snapshot:{source_id:'source-a',at:'fixture'}},liveMode:true,showTasks:false,
+  fleetKey:null,altiumFleetKey:null,altiumObservation:null,workflowDefinition:[],observation:{snapshot:{source_id:'source-a',at:'fixture'}},liveMode:true,showTasks:false,
   metricsOpen:false,chartSelection:null,liveSeries:[],liveChartPoints:[],liveChartPin:null,liveChartScope:'all',
   runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout,bindChartPoints(){},h:String,
   openTasks:new Set(),openEvidence:new Set(),manualPositions:new Map(),positionsKey:'test-only',

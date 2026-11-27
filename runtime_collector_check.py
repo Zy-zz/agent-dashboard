@@ -1,4 +1,4 @@
-"""Focused tests for the scoped P0 collector contract."""
+"""Focused tests for the VASP and Altium collector contracts."""
 
 import json
 import os
@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 # The Windows embedded Python distribution omits the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runtime_collector as collector
+import altium_collector as altium
 
 TASK = "11111111-1111-4111-8111-111111111111"
 CALLBACK = "22222222-2222-4222-8222-222222222222"
@@ -91,6 +92,41 @@ def synthetic_snapshot():
 
 
 class CollectorCheck(unittest.TestCase):
+    def test_altium_projection_and_independent_outage(self):
+        at = collector.utc_now()
+        source = {
+            "schema": 1, "generated_utc": at, "root_session_id": CONTEXT,
+            "machine": {"hostname": UNSAFE, "os": "Windows Server 2022 Datacenter"},
+            "a2a": {"schema": 1, "backend": "codex-cli", "runtime_at": at.replace("Z", "1Z"),
+                    "agents": [{"id": "governor", "model": "gpt-6.1-sol", "effort": "max"},
+                               {"id": "worker-03", "endpoint": UNSAFE, "model": "gpt-6.1-sol",
+                                "latest_actual_run": {"model": "gpt-6.2-sol", "effort": "max", "context_utc": at},
+                                "response_count": 3, "timed_responses": 0, "tps": 0,
+                                "priced_responses": 2, "priced_subtotal_usd": 1.25}],
+                    "tasks": [{"id": TASK, "phase": "P9", "peer_id": "worker-03", "task_type": "review",
+                               "name": "P9 独立复验：" + UNSAFE, "state": "completed"},
+                              {"id": CALLBACK, "peer_id": "governor", "task_category": "callback",
+                               "source_peer": "worker-03", "source_task_id": TASK, "name": UNSAFE}],
+                    "invocations": [UNSAFE]},
+        }
+        state = collector.observe(lambda: altium.project(source), None, altium.SCHEMA)
+        self.assertEqual(state["status"], "live")
+        self.assertEqual(state["schema"], altium.SCHEMA)
+        snapshot = state["snapshot"]
+        self.assertEqual(snapshot["at"], at)
+        self.assertEqual(snapshot["machine"]["name"], "zy-windows-01")
+        self.assertEqual(snapshot["tasks"][0]["title"], "P9 独立复验")
+        self.assertEqual(snapshot["tasks"][0]["callback_peer"], "governor")
+        self.assertFalse(snapshot["agents"][0]["model_observed"])
+        worker = snapshot["agents"][1]
+        self.assertTrue(worker["model_observed"])
+        self.assertEqual(worker["model"], "gpt-6.2-sol")
+        self.assertIsNone(worker["tps"])
+        self.assertEqual(worker["cost_usd"], 1.25)
+        self.assertNotIn(UNSAFE, json.dumps(snapshot))
+        outage = collector.observe(Mock(side_effect=ConnectionError), snapshot, altium.SCHEMA)
+        self.assertEqual((outage["status"], outage["snapshot"]), ("unavailable", snapshot))
+
     def test_explicit_projection(self):
         source = synthetic_snapshot()
         snapshot = collector.project(source, WORKFLOW)

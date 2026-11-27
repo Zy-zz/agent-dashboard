@@ -1,6 +1,7 @@
 import {rectanglePort,edgeArrowMarker} from './layout.mjs';
 
 export const runtimeSchema = 'vasp-dashboard-runtime-v1';
+export const altiumSchema = 'altium-dashboard-runtime-v1';
 const staleMs = 30_000;
 const healthLabels = {loading:'正在连接',live:'实时',stale:'数据已过期',unavailable:'来源不可用',failed:'采集失败',demo:'静态示例'};
 const errorLabels = {
@@ -266,21 +267,25 @@ export function runtimeChartPlot(tracks,width,pricing){
   return {points,markup:`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="按已完成回执累计的 TPS 与估算 Cost"><title>TPS · Cost</title>${svg}</svg>${hits}`};
 }
 
-function validRuntimeSnapshot(snapshot) {
-  if (!snapshot || !stamp(snapshot.at) || !hostPattern.test(snapshot.machine?.name) || !runPattern.test(snapshot.run_id)) return false;
+function validRuntimeSnapshot(snapshot, schema) {
+  if (!snapshot || !stamp(snapshot.at) || !hostPattern.test(snapshot.machine?.name) || typeof snapshot.run_id!=='string') return false;
+  const altium=schema===altiumSchema;
+  if (altium ? snapshot.machine.name!=='zy-windows-01'||!snapshot.run_id.startsWith('altium-personal-')||!taskPattern.test(snapshot.run_id.slice('altium-personal-'.length))
+    : !runPattern.test(snapshot.run_id)) return false;
   const machineId = `a2a:${snapshot.machine.name}`;
   return snapshot.machine.id === machineId && snapshot.source_id === `${machineId}:${snapshot.run_id}` &&
     Array.isArray(snapshot.agents) && snapshot.agents.some(agent => agent?.id === 'governor') &&
     snapshot.agents.every(agent => peerPattern.test(agent?.id)) &&
     Array.isArray(snapshot.tasks) && snapshot.tasks.every(task => taskPattern.test(task?.id) && peerPattern.test(task.owner) && Array.isArray(task.artifact_ids)) &&
     Array.isArray(snapshot.invocations) && snapshot.invocations.every(call => peerPattern.test(call?.peer) && taskPattern.test(call.task_id) && stamp(call.started_at) && typeof call.reference==='string' && Array.isArray(call.usage)) &&
-    snapshot.gates && Array.from({length:13}, (_, i) => snapshot.gates[`P${i}`]).every(gate => gate && has(gateLabels, gate.decision) && Array.isArray(gate.evidence));
+    snapshot.gates && (altium ? Object.keys(snapshot.gates).length===0 && snapshot.invocations.length===0 :
+      Array.from({length:13}, (_, i) => snapshot.gates[`P${i}`]).every(gate => gate && has(gateLabels, gate.decision) && Array.isArray(gate.evidence)));
 }
 
-export function runtimeObservation(state, previous = null, now = Date.now()) {
+export function runtimeObservation(state, previous = null, now = Date.now(), schema=runtimeSchema) {
   if (state === undefined) return {status:'unavailable',error:'dashboard_unreachable',checked_at:null,snapshot:previous};
-  const valid = state?.schema === runtimeSchema && ['live','stale','unavailable','failed'].includes(state.status) &&
-    (state.snapshot === null || validRuntimeSnapshot(state.snapshot)) &&
+  const valid = state?.schema === schema && ['live','stale','unavailable','failed'].includes(state.status) &&
+    (state.snapshot === null || validRuntimeSnapshot(state.snapshot,schema)) &&
     (state.snapshot !== null || ['unavailable','failed'].includes(state.status));
   if (!valid) return {status:'failed',error:'state_invalid',checked_at:null,snapshot:previous};
   const observation = {status:state.status,error:state.error,checked_at:state.checked_at,snapshot:state.snapshot ?? previous};
@@ -294,7 +299,7 @@ export function runtimeObservation(state, previous = null, now = Date.now()) {
   return observation;
 }
 
-export async function fetchRuntime(fetcher, previous, now) {
+export async function fetchRuntime(fetcher, previous, now, schema=runtimeSchema) {
   let response;
   try {
     response = await fetcher();
@@ -303,7 +308,7 @@ export async function fetchRuntime(fetcher, previous, now) {
   }
   if (!response.ok && response.status !== 503) return {status:'failed',error:'dashboard_http',checked_at:null,snapshot:previous};
   try {
-    const observation = runtimeObservation(await response.json(), previous, now);
+    const observation = runtimeObservation(await response.json(), previous, now, schema);
     if (response.status === 503 && ['live','stale'].includes(observation.status)) {
       return {status:'failed',error:'state_invalid',checked_at:null,snapshot:previous};
     }
@@ -313,13 +318,13 @@ export async function fetchRuntime(fetcher, previous, now) {
   }
 }
 
-export function runtimeStatusMarkup(observation) {
+export function runtimeStatusMarkup(observation, source='') {
   const {snapshot,checked_at,status,error} = observation;
   const label = has(healthLabels, status) ? healthLabels[status] : healthLabels.failed;
   const errorLabel = has(errorLabels, error) ? errorLabels[error] : '';
   const sourceTime = status === 'live' ? '源时间' : '最近快照';
   return `<strong class="source-health ${esc(status)}">${label}</strong>${errorLabel ? `<span>${errorLabel}</span>` : ''}` +
-    (snapshot ? `<code>${esc(snapshot.source_id)}</code><span>${sourceTime} ${clock(snapshot.at)}</span>` : '') +
+    (snapshot ? `<code title="${esc(snapshot.source_id)}">${esc(source||snapshot.source_id)}</code><span>${sourceTime} ${clock(snapshot.at)}</span>` : '') +
     (checked_at ? `<span>采集时间 ${clock(checked_at)}</span>` : '');
 }
 
@@ -338,7 +343,7 @@ export function runtimeTaskTitle(task, stages=new Map()){
   return name&&action[task.type] ? `${action[task.type]}${name}` : task.stage&&action[task.type] ? `${action[task.type]} ${task.stage} 阶段工作` : '任务名称未提供';
 }
 
-function describeTasks(records, definition){
+function describeTasks(records, definition, offset=0){
   const stages=new Map(definition.map(stage=>[stage.id,stage.name]));
   const recordsById=new Map(records.map(task=>[task.id,task]));
   return records.map((task,uiIndex)=>{
@@ -349,7 +354,7 @@ function describeTasks(records, definition){
       if(task.type==='callback'&&source?.owner===task.source_peer&&source)name=`接收「${runtimeTaskTitle(source,stages)}」的回调`;
       if(task.type==='review'&&reviewed?.stage===task.stage&&reviewed)name=`独立审查「${runtimeTaskTitle(reviewed,stages)}」`;
     }
-    return {...task,uiIndex,task_id:task.id,name,description:safeDisplay(task.summary,200)};
+    return {...task,uiIndex:offset+uiIndex,task_id:task.id,name,description:safeDisplay(task.summary,200)};
   });
 }
 
@@ -360,43 +365,50 @@ function roleState(tasks){
   return {state:current?(has(states,current.state)?states[current.state]:'unknown'):'idle',task:current?.name??'暂无任务'};
 }
 
-export function runtimeFleet(snapshot, definition=[]){
-  const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??'VASP'},
-    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,workflow:definition};
-  if(!snapshot)return data;
+export function runtimeFleet(snapshot, definition=[], altium=null){
+  const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??(altium?'Altium':'VASP')},
+    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,workflow:definition};
+  if(snapshot)appendRuntime(data,snapshot,definition,false);
+  if(altium)appendRuntime(data,altium,[],true);
+  return data;
+}
+
+function appendRuntime(data,snapshot,definition,altium){
   const machine={...snapshot.machine,status:'online',os:snapshot.machine.os??'系统未知'};
   const source=snapshot.source_id;
-  const cluster={id:source,machine_id:machine.id,name:'VASP 个人复刻',runtime:`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
+  const cluster={id:source,machine_id:machine.id,name:altium?'Altium Personal':'VASP 个人复刻',runtime:altium?'A2A':`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
   const roleId=peer=>`${source}:role:${peer}`;
   data.machines.push(machine);
   data.clusters.push(cluster);
-  data.calls=uniqueRuntimeCalls(snapshot.invocations).map((call,uiIndex)=>({...call,uiIndex}));
-  data.tasks=describeTasks(snapshot.tasks,definition).sort((a,b)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).map(task=>({
+  const receipts=uniqueRuntimeCalls(snapshot.invocations).map((call,uiIndex)=>({...call,uiIndex}));
+  const records=describeTasks(snapshot.tasks,definition,data.tasks.length).sort((a,b)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).map(task=>({
     ...task,id:`${source}:task:${task.id}`,role:roleId(task.owner),cluster_id:cluster.id,run_id:snapshot.run_id,
   }));
+  data.calls.push(...receipts);
+  data.tasks.push(...records);
   for(const peer of snapshot.agents){
     const id=roleId(peer.id);
-    const tasks=data.tasks.filter(task=>task.owner===peer.id);
-    const calls=data.calls.filter(call=>call.peer===peer.id).sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
+    const tasks=records.filter(task=>task.owner===peer.id);
+    const calls=receipts.filter(call=>call.peer===peer.id).sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
     const state=roleState(tasks);
     data.roles.push({
       id,peer:peer.id,name:peer.id,initial:peer.id==='governor'?'G':peer.id.slice(-2),
       brief:peer.role??'职责未知',kind:has(roleMarks,peer.role)?roleMarks[peer.role]:'build',
       runtime:cluster.runtime,machine_id:machine.id,cluster_id:cluster.id,calls,tasks,...state,
+      ...(altium?{altium:peer,sourceId:source}:{}),
     });
     data.agents.push({id:`${source}:agent:${peer.id}`,role_id:id,alias:peer.id,state:state.state,machine_id:machine.id,cluster_id:cluster.id});
   }
   const peers=new Set(snapshot.agents.map(peer=>peer.id));
   const links=new Map();
-  for(const task of [...data.tasks].reverse()){
+  for(const task of [...records].reverse()){
     if(task.source_peer===task.owner||!peers.has(task.source_peer)||!peers.has(task.owner))continue;
     const callback=task.type==='callback';
     const kind=callback?'message':'delegates';
     const key=`${task.source_peer}:${task.owner}:${kind}`;
     links.set(key,{from:roleId(task.source_peer),to:roleId(task.owner),kind,label:callback?'完成回调':'任务分派',feedback:callback,taskName:task.name});
   }
-  data.edges=[...links.values()];
-  return data;
+  data.edges.push(...links.values());
 }
 
 function callbackReceipt(task,tasks){
@@ -499,9 +511,16 @@ function runtimeTaskList(tasks,allTasks){
   }).join('')}</ul>`;
 }
 function callLabel(call){
-  if(call?.verified_model&&call.verified_effort)return `${call.verified_model} · ${call.verified_effort} · 已验证`;
+  if(call?.verified_model)return `${call.verified_model} · ${call.verified_effort??'力度未知'} · 已验证`;
   if(call?.requested_model||call?.requested_effort)return `${call.requested_model??'模型未知'} · ${call.requested_effort??'力度未知'} · 已请求`;
   return '模型与力度未知';
+}
+
+function altiumUsage(agent){
+  const readout=runtimeUsageReadout({rate:agent.tps,cost:agent.cost_usd,
+    count:agent.response_count??0,measured:agent.timed_responses??0,priced:agent.priced_responses??0});
+  return {...readout,rateTitle:`Altium 源看板记录 · 已计时 ${agent.timed_responses??'未知'} / ${agent.response_count??'未知'} 次响应`,
+    costTitle:`${costBasis} · Altium 源看板价表 · ${agent.priced_responses??'未知'} / ${agent.response_count??'未知'} 次已计价`};
 }
 
 function usageProvenanceLabel(call){
@@ -532,28 +551,33 @@ export function runtimeSummaryMarkup(data){
   const authorized=data.workflow.filter(stage=>stage.authorized);
   const passed=authorized.filter(stage=>gates[stage.id]?.decision==='passed').length;
   const current=authorized.find(stage=>gates[stage.id]?.decision!=='passed'&&stage.depends.every(id=>gates[id]?.decision==='passed'));
-  const completed=data.tasks.filter(task=>task.state==='completed').length;
+  const tasks=data.tasks.filter(task=>task.cluster_id===data.snapshot.source_id);
+  const completed=tasks.filter(task=>task.state==='completed').length;
   const readout=runtimeUsageReadout(runtimeUsageStats(data.calls),pricing);
   const stageDetails=current?current.name+' · '+gateLabels[gates[current.id]?.decision??'unknown']:'等待授权阶段';
   return `<span title="${esc(stageDetails)}">当前阶段 <strong>${esc(current?.id??'—')}</strong></span>`+
     `<span class="summary-accepted" title="按流程验收决定计数">验收阶段 <strong>${passed}/${data.workflow.length}</strong></span>`+
-    `<span title="已完成 CLI 任务">任务 <strong>${completed}/${data.tasks.length}</strong></span>${runtimeMetricsMarkup(readout)}`;
+    `<span title="已完成 CLI 任务">任务 <strong>${completed}/${tasks.length}</strong></span>${runtimeMetricsMarkup(readout)}`;
 }
 
 export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}){
   const state=role.state==='completed'?'已完成':roleLabels[role.state];
-  const {tasks}=role,pricing=data.snapshot.pricing;
+  const {tasks,altium}=role,pricing=data.snapshot?.pricing;
+  const allTasks=data.tasks.filter(task=>task.cluster_id===role.cluster_id);
+  const model=altium?(altium.model?[altium.model,altium.effort,altium.model_observed?'已观测':'已配置'].filter(Boolean).join(' · '):'模型未知'):
+    callLabel(role.calls.find(call=>call.verified_model||call.requested_model||call.requested_effort));
   const details=expanded?`<div class="node-inline runtime-node-detail">`+
-    `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,data.tasks)}</section>`+
-    `<section class="node-section section-usage"><h3 class="node-section-title">调用与用量</h3>${runtimeCalls(role.calls,pricing)}</section></div>`:'';
+    `<section class="node-section"><h3 class="node-section-title">任务与回调</h3>${runtimeTaskList(tasks,allTasks)}</section>`+
+    (altium?'':`<section class="node-section section-usage"><h3 class="node-section-title">调用与用量</h3>${runtimeCalls(role.calls,pricing)}</section>`)+`</div>`:'';
   const overview=showTasks&&!expanded?`<div class="overview-tasks">${tasks.map(task=>
-    `<div class="runtime-overview-task"><button type="button" class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>${identityButton('task',task,data.tasks)}</div>`).join('')}</div>`:'';
-  const readout=runtimeUsageReadout(runtimeUsageStats(role.calls),pricing);
+    `<div class="runtime-overview-task"><button type="button" class="overview-task" data-open-role="${esc(role.id)}"><span class="task-title" title="${esc(task.name)}">${esc(task.name)}</span>${taskStateMarkup(task)}</button>${identityButton('task',task,allTasks)}</div>`).join('')}</div>`:'';
+  const readout=altium?altiumUsage(altium):runtimeUsageReadout(runtimeUsageStats(role.calls),pricing);
   return `<article class="flow-node runtime-role state-${role.state} ${showTasks&&!expanded?'tasks-visible':''} ${expanded?'expanded selected':''} ${related?'':'unrelated'} ${matched?'':'search-miss'}" `+
     `data-role-id="${esc(role.id)}" style="--role-accent:${color.accent};--role-line:${color.line}" aria-label="${esc(role.name)} 角色">`+
     `<button class="node-trigger" data-open-role="${esc(role.id)}" aria-expanded="${expanded}" aria-label="${esc(role.name)} 角色详情">`+
     `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}" title="${esc(roleLabels[role.state]+' · '+role.brief)}">${state}</span></div>`+
-    `<div class="runtime-card-usage">${runtimeMetricsMarkup(readout)}</div></button>`+
+    `<div class="runtime-card-usage">${runtimeMetricsMarkup(readout)}</div>`+
+    (expanded?`<div class="runtime-card-model" title="${esc(model)}">模型 <b>${esc(model)}</b></div>`:'')+'</button>'+
     (expanded?'<button class="node-close" data-close-node aria-label="收起角色详情">×</button>'+details:overview)+'</article>';
 }
 
@@ -563,8 +587,9 @@ function techFields(fields){
 }
 
 export function runtimeTechnicalMarkup(kind, item, data){
+  const tasks=data.tasks.filter(task=>task.cluster_id===item.cluster_id);
   if(kind==='assignment'){
-    const assignment=runtimeAssignment(item,data.tasks);
+    const assignment=runtimeAssignment(item,tasks);
     if(!assignment)return '<p>派单指令不可用</p>';
     const author=assignment.original.source_peer??'来源未知';
     const notices=assignmentNotices(assignment);
@@ -573,8 +598,8 @@ export function runtimeTechnicalMarkup(kind, item, data){
       `<pre class="runtime-assignment-full" tabindex="0"><span>${esc(assignment.text)}</span></pre>`;
   }
   if(kind==='task'){
-    const callback=callbackReceipt(item,data.tasks);
-    const calls=data.calls.filter(call=>call.task_id===runtimeTaskId(item));
+    const callback=callbackReceipt(item,tasks);
+    const calls=item.cluster_id===data.snapshot?.source_id?data.calls.filter(call=>call.task_id===runtimeTaskId(item)):[];
     return techFields([['任务 ID',runtimeTaskId(item)],['来源任务 ID',item.source_task_id],
       ['回调接收任务 ID',callback&&runtimeTaskId(callback)],['被审查任务 ID',item.review_of_task_id],
       ['结果制品 ID',item.artifact_ids.join('\n')],['调用回执',calls.map(call=>call.reference).join('\n')]]);

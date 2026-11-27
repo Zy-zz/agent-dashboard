@@ -4,10 +4,11 @@ use axum::{http::header, routing::get, Router};
 use std::{env, error::Error, fs, net::SocketAddr, path::PathBuf};
 
 const DEFAULT_BIND: &str = "127.0.0.1:8767";
-const USAGE: &str = "agent-dashboard [--bind IP:PORT] [--runtime-state FILE]\n\
+const USAGE: &str = "agent-dashboard [--bind IP:PORT] [--runtime-state FILE] [--altium-state FILE]\n\
                      agent-dashboard [--export DIRECTORY | --help]";
 const INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html"));
 const LIVE_INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/live-index.html"));
+const ALTIUM_INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/altium-index.html"));
 const ASSETS: [(&str, &str, &[u8]); 3] = [
     ("index.html", "text/html; charset=utf-8", INDEX),
     (
@@ -24,40 +25,49 @@ const ASSETS: [(&str, &str, &[u8]); 3] = [
 
 #[derive(Debug, PartialEq)]
 enum Action {
-    Serve(SocketAddr, Option<PathBuf>),
+    Serve(SocketAddr, Option<PathBuf>, Option<PathBuf>),
     Export(PathBuf),
     Help,
 }
 
-fn serve_args(address: &str, state: Option<&String>) -> Result<Action, String> {
-    let address: SocketAddr = address
-        .parse()
-        .map_err(|_| "--bind requires an IP address and port, e.g. 127.0.0.1:8767")?;
-    if let Some(file) = state {
-        if file.is_empty() || !address.ip().is_loopback() {
-            return Err("--runtime-state requires a file and a loopback bind address".into());
-        }
-    }
-    Ok(Action::Serve(address, state.map(|file| PathBuf::from(file.as_str()))))
-}
-
 fn parse_args(args: &[String]) -> Result<Action, String> {
     match args {
-        [] => serve_args(DEFAULT_BIND, None),
-        [flag, address] if flag == "--bind" => serve_args(address, None),
-        [flag, file] if flag == "--runtime-state" => serve_args(DEFAULT_BIND, Some(file)),
-        [bind, address, runtime, file] if bind == "--bind" && runtime == "--runtime-state" => {
-            serve_args(address, Some(file))
-        }
-        [runtime, file, bind, address] if runtime == "--runtime-state" && bind == "--bind" => {
-            serve_args(address, Some(file))
-        }
         [flag, directory] if flag == "--export" && !directory.is_empty() => {
-            Ok(Action::Export(directory.into()))
+            return Ok(Action::Export(directory.into()));
         }
-        [flag] if flag == "--help" || flag == "-h" => Ok(Action::Help),
-        _ => Err(format!("Usage: {USAGE}")),
+        [flag] if flag == "--help" || flag == "-h" => return Ok(Action::Help),
+        _ => {}
     }
+    let (mut bind, mut runtime, mut altium) = (None, None, None);
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(format!("Usage: {USAGE}"));
+        };
+        let option = match flag.as_str() {
+            "--bind" => &mut bind,
+            "--runtime-state" => &mut runtime,
+            "--altium-state" => &mut altium,
+            _ => return Err(format!("Usage: {USAGE}")),
+        };
+        if value.is_empty() || option.replace(value.as_str()).is_some() {
+            return Err(format!("Usage: {USAGE}"));
+        }
+    }
+    let address: SocketAddr = bind
+        .unwrap_or(DEFAULT_BIND)
+        .parse()
+        .map_err(|_| "--bind requires an IP address and port, e.g. 127.0.0.1:8767")?;
+    if (runtime.is_some() || altium.is_some()) && !address.ip().is_loopback() {
+        return Err("Runtime state files require a loopback bind address".into());
+    }
+    if altium.is_some() && runtime.is_none() {
+        return Err("--altium-state requires --runtime-state".into());
+    }
+    Ok(Action::Serve(
+        address,
+        runtime.map(PathBuf::from),
+        altium.map(PathBuf::from),
+    ))
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -74,8 +84,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             println!("{USAGE}");
             println!("Default: http://{DEFAULT_BIND}/; all assets are embedded.");
         }
-        Action::Serve(address, runtime_file) => {
-            let index = if runtime_file.is_some() { LIVE_INDEX } else { INDEX };
+        Action::Serve(address, runtime_file, altium_file) => {
+            let index = if altium_file.is_some() {
+                ALTIUM_INDEX
+            } else if runtime_file.is_some() {
+                LIVE_INDEX
+            } else {
+                INDEX
+            };
             let mut app = Router::new().route(
                 "/",
                 get(move || async move { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], index) }),
@@ -88,7 +104,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 );
             }
             if let Some(path) = runtime_file {
-                app = app.route("/api/runtime", get(move || runtime_state::response(path.clone())));
+                app = app.route(
+                    "/api/runtime",
+                    get(move || runtime_state::response(path.clone(), runtime_state::VASP_SCHEMA)),
+                );
+            }
+            if let Some(path) = altium_file {
+                app = app.route(
+                    "/api/runtime/altium",
+                    get(move || runtime_state::response(path.clone(), runtime_state::ALTIUM_SCHEMA)),
+                );
             }
             let listener = tokio::net::TcpListener::bind(address).await?;
             println!("Agent Dashboard: http://{}/", listener.local_addr()?);
@@ -110,11 +135,11 @@ mod tests {
     fn defaults_to_loopback_and_accepts_explicit_addresses() {
         assert_eq!(
             parse_args(&[]).unwrap(),
-            Action::Serve(DEFAULT_BIND.parse().unwrap(), None)
+            Action::Serve(DEFAULT_BIND.parse().unwrap(), None, None)
         );
         assert_eq!(
             parse_args(&args(&["--bind", "[::1]:0"])).unwrap(),
-            Action::Serve("[::1]:0".parse().unwrap(), None)
+            Action::Serve("[::1]:0".parse().unwrap(), None, None)
         );
     }
 
@@ -122,9 +147,9 @@ mod tests {
     fn runtime_file_is_explicit_and_loopback_only() {
         assert_eq!(
             parse_args(&args(&["--runtime-state", "state.json"])).unwrap(),
-            Action::Serve(DEFAULT_BIND.parse().unwrap(), Some("state.json".into()))
+            Action::Serve(DEFAULT_BIND.parse().unwrap(), Some("state.json".into()), None)
         );
-        let expected = Action::Serve("127.0.0.1:0".parse().unwrap(), Some("state.json".into()));
+        let expected = Action::Serve("127.0.0.1:0".parse().unwrap(), Some("state.json".into()), None);
         assert_eq!(
             parse_args(&args(&["--bind", "127.0.0.1:0", "--runtime-state", "state.json"])).unwrap(),
             expected
@@ -132,6 +157,14 @@ mod tests {
         assert_eq!(
             parse_args(&args(&["--runtime-state", "state.json", "--bind", "127.0.0.1:0"])).unwrap(),
             expected
+        );
+        assert_eq!(
+            parse_args(&args(&["--altium-state", "altium.json", "--runtime-state", "state.json"])).unwrap(),
+            Action::Serve(
+                DEFAULT_BIND.parse().unwrap(),
+                Some("state.json".into()),
+                Some("altium.json".into()),
+            )
         );
     }
 
@@ -147,6 +180,9 @@ mod tests {
             vec!["--runtime-state", ""],
             vec!["--runtime-state", "state.json", "--bind", "0.0.0.0:8767"],
             vec!["--runtime-state", "state.json", "--export", "dist"],
+            vec!["--altium-state", "altium.json"],
+            vec!["--altium-state", "altium.json", "--bind", "0.0.0.0:8767"],
+            vec!["--altium-state", "one.json", "--altium-state", "two.json"],
         ] {
             assert!(parse_args(&args(&values)).is_err());
         }

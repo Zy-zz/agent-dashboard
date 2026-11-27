@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
-  callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
+  altiumSchema,callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
   runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
 } from './src/runtime.mjs';
 
@@ -72,10 +72,25 @@ assert.match(callbackSummary(fleet.tasks.find(task=>task.owner==='worker-03'),fl
 assert.match(callbackSummary(snapshot.tasks[0],[]),/送达状态未知/);
 assert.match(callbackSummary({...snapshot.tasks[0],state:'submitted'},[]),/等待任务结束/);
 const markup = runtimeRoleMarkup(fleet.roles[1],fleet,{expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
+assert.match(markup,/class="runtime-card-model"[^>]*>模型 <b>gpt-6\.2-sol · max · 已验证<\/b><\/div>.*任务与回调/s);
 assert.match(markup,/worker-03.*gpt-6\.2-sol · max · 已验证.*TPS <b>1\.0<\/b>/s);
 const collapsed=runtimeRoleMarkup(fleet.roles[1],fleet,{expanded:false,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
 assert.match(collapsed,/class="node-name">worker-03<\/span>.*TPS <b>1\.0<\/b>.*Cost <b>未知<\/b>/);
 assert.doesNotMatch(collapsed,/gpt-6\.2-sol|验证实时看板|runtime-counts|调用详情/);
+const altiumRun='altium-personal-'+sourceId;
+const altium={...snapshot,machine:{id:'a2a:zy-windows-01',name:'zy-windows-01'},run_id:altiumRun,source_id:'a2a:zy-windows-01:'+altiumRun,
+  agents:[snapshot.agents[0],{...snapshot.agents[1],model:'gpt-6.1-sol',effort:'high',model_observed:true,response_count:3,priced_responses:2,cost_usd:1.25}],
+  tasks:snapshot.tasks.map(task=>({...task,title:task.type==='callback'?'Altium 回调':'Altium 任务',assignment:undefined})),gates:{},invocations:[]};
+assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now,altiumSchema).status,'live');
+assert.equal(runtimeObservation({...state,snapshot:altium},null,now).status,'failed');
+const combined=runtimeFleet(snapshot,definition,altium);
+assert.equal(combined.machines.length,2);
+assert.equal(new Set(combined.tasks.map(task=>task.uiIndex)).size,4);
+assert.match(runtimeSummaryMarkup(combined),/任务 <strong>1\/2/);
+const altiumRole=combined.roles.find(role=>role.altium&&role.peer==='worker-03');
+const altiumCard=runtimeRoleMarkup(altiumRole,combined,{expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
+assert.match(altiumCard,/TPS <b>未知<\/b>.*Cost <b>部分 \$1\.25<\/b>.*模型 <b>gpt-6\.1-sol · high · 已观测<\/b>.*Altium 任务/s);
+assert.doesNotMatch(altiumCard,/验证实时看板|调用详情/);
 assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
 assert.match(markup,/CLI 回执 · 新会话用量/);
 for(const value of [worker,callback,artifact,receipt])assert.ok(!markup.includes(value));

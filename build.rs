@@ -50,8 +50,14 @@ fn main() -> io::Result<()> {
         );
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     fs::write(out.join("index.html"), &html)?;
+    let live = html.replacen("data-runtime-mode=\"demo\"", "data-runtime-mode=\"live\"", 1);
+    fs::write(out.join("live-index.html"), &live)?;
     fs::write(
-        out.join("live-index.html"),
-        html.replacen("data-runtime-mode=\"demo\"", "data-runtime-mode=\"live\"", 1),
+        out.join("altium-index.html"),
+        live.replacen(
+            "data-runtime-mode=\"live\"",
+            "data-runtime-mode=\"live\" data-altium=\"live\"",
+            1,
+        ),
     )
 }

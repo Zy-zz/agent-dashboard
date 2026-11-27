@@ -10,6 +10,7 @@ const root=fileURLToPath(new URL('.',import.meta.url));
 const binary=join(root,'target','release',process.platform==='win32'?'agent-dashboard.exe':'agent-dashboard');
 const directory=await mkdtemp(join(root,'target','dashboard-http-check-'));
 const stateFile=join(directory,'runtime-state.json');
+const altiumFile=join(directory,'altium-state.json');
 const pending=join(directory,'.pending-state');
 
 async function withServer(args, check){
@@ -59,7 +60,7 @@ try{
     const head=await fetch(base,{method:'HEAD'});
     assert.equal(head.status,200);assert.equal(await head.text(),'');
     assert.equal(Number(head.headers.get('content-length')),(await readFile(join(root,'dist','index.html'))).length);
-    for(const path of ['missing','Cargo.toml','src/app.js','api/runtime'])assert.equal((await fetch(base+path)).status,404,path);
+    for(const path of ['missing','Cargo.toml','src/app.js','api/runtime','api/runtime/altium'])assert.equal((await fetch(base+path)).status,404,path);
     assert.equal((await fetch(base,{method:'POST'})).status,405);
     console.log('PASS: Rust HTTP assets, MIME types, HEAD, 404/405 and operation without an asset directory.');
   });
@@ -147,8 +148,32 @@ try{
     assert.equal((await check(503,'failed','state_invalid')).snapshot,null);
     console.log('PASS: Rust live runtime route, reload, staleness, failure, isolation and read-only methods.');
   });
+
+  await withServer(['--runtime-state',stateFile,'--altium-state',altiumFile],async base=>{
+    const endpoint=base+'api/runtime/altium';
+    const missing=await fetch(endpoint);
+    assert.equal(missing.status,503);
+    assert.equal((await missing.json()).schema,'altium-dashboard-runtime-v1');
+    assert.match(await (await fetch(base)).text(),/data-runtime-mode="live" data-altium="live"/);
+    const at=new Date().toISOString(),run='altium-personal-11111111-1111-4111-8111-111111111111';
+    const snapshot={at,source_id:'a2a:zy-windows-01:'+run,run_id:run,protocol:'A2A',campaign_state:null,
+      machine:{id:'a2a:zy-windows-01',name:'zy-windows-01',os:null},
+      agents:[{id:'governor',role:null,model:'gpt-6.1-sol',effort:'max',model_observed:true}],tasks:[],gates:{},invocations:[]};
+    const state={schema:'altium-dashboard-runtime-v1',status:'live',error:null,checked_at:at,snapshot};
+    await writeFile(altiumFile,JSON.stringify(state));
+    await publish(state);
+    const altium=await fetch(endpoint);
+    assert.equal(altium.status,200);
+    assert.equal(altium.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await altium.json(),state);
+    const vasp=await fetch(base+'api/runtime');
+    assert.equal(vasp.status,503);
+    assert.equal((await vasp.json()).error,'state_invalid');
+    assert.equal((await fetch(endpoint,{method:'POST'})).status,405);
+    console.log('PASS: Optional Altium runtime route serves its own validated state independently of VASP.');
+  });
 }finally{
-  for(const path of [pending,stateFile]){
+  for(const path of [pending,stateFile,altiumFile]){
     await unlink(path).catch(error=>{if(error.code!=='ENOENT')throw error;});
   }
   await rmdir(directory);

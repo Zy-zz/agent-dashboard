@@ -120,7 +120,7 @@ export function roleEdgeRoute(from,to,fromMachine,toMachine,{between=false,feedb
 
 export function rolePositionKey(data, role){
   const cluster=data.clusters.find(item=>item.id===role.cluster_id);
-  return JSON.stringify([data.sourceId??data.mode,role.run_id??cluster?.run_id??data.meta.code,role.machine_id,role.id]);
+  return JSON.stringify([role.sourceId??data.sourceId??data.mode,role.run_id??cluster?.run_id??data.meta.code,role.machine_id,role.id]);
 }
 
 export function readRolePositions(serialized){
@@ -141,6 +141,10 @@ export function resetRolePositions(data, saved){
     for(const key of saved.keys())if(key.startsWith(scope))saved.delete(key);
   }else{
     for(const role of data.roles)saved.delete(rolePositionKey(data,role));
+  }
+  if(data.altium){
+    const scope=JSON.stringify([data.altium.source_id,data.altium.run_id]).slice(0,-1)+',';
+    for(const key of saved.keys())if(key.startsWith(scope))saved.delete(key);
   }
 }
 

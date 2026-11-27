@@ -1,6 +1,6 @@
 import {fleetScenario,scopeSummary,roleHasIssue,summary,throughput,evidence,metricSeries} from './model.mjs';
 import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout,zoomCameraAt,wheelCamera,edgeArrowMarker,roleEdgeRoute,rolePositionKey,readRolePositions,movedRolePosition,resetRolePositions,layoutManualRoles,movedRoleEdgeRoute} from './layout.mjs';
-import {fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeIdentity,runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout} from './runtime.mjs';
+import {altiumSchema,fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeIdentity,runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout} from './runtime.mjs';
 
 const $=id=>document.getElementById(id);
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -9,11 +9,13 @@ const compact=n=>n>=1000?(n/1000).toFixed(1)+'k':String(n);
 const shortStates={running:'运行中',waiting:'等待',completed:'已结束',blocked:'受阻',failed:'失败',error:'异常',queued:'待开始',submitted:'待验收',accepted:'已验收'};
 const markers={accepted:'✓',submitted:'◌',running:'◔',blocked:'!',queued:'·'};
 const liveMode=document.documentElement.dataset.runtimeMode==='live';
+const altiumEnabled=document.documentElement.dataset.altium==='live';
 let data=liveMode?runtimeFleet(null):fleetScenario();
 const workflowDefinition=JSON.parse($('workflow-definition').textContent);
 const workflowCompact=matchMedia('(max-width: 600px)');
 let observation={status:liveMode?'loading':'demo',snapshot:null};
-let fleetKey=null,workflowSelection='P0',workflowGraphMarkup='',workflowDetailMarkup='';
+let altiumObservation=altiumEnabled?{status:'loading',snapshot:null}:null;
+let fleetKey=null,altiumFleetKey=null,workflowSelection='P0',workflowGraphMarkup='',workflowDetailMarkup='';
 let selected=null,showTasks=false,query='',rendering=false;
 const positionsKey='agent-dashboard-role-positions-v1';
 let manualPositions=new Map(),autoLayout=null;
@@ -42,7 +44,7 @@ function render(){
   $('run-code').textContent=data.meta.code;
   $('graph-count').textContent=`${data.machines.length} 机器 / ${data.clusters.length} 集群 / ${data.roles.length} 角色 / ${data.agents.length} 实例`;
   if(liveMode){
-    $('runtime-empty').hidden=!!data.snapshot;
+    $('runtime-empty').hidden=!!data.machines.length;
     $('run-summary').innerHTML=runtimeSummaryMarkup(data);
   }else{
     const s=summary(data),tp=throughput(data,1),issues=data.roles.filter(roleHasIssue);
@@ -446,7 +448,7 @@ function updateRuntimeChartReadout(index){
 }
 function renderRuntimeLegend(){
   const host=$('runtime-chart-legend');
-  const choices=runtimeChartChoices(data.roles);
+  const choices=runtimeChartChoices(data.roles.filter(role=>!role.altium));
   if(!choices.some(item=>item.id===liveChartScope)){liveChartScope='all';liveChartPin=null;}
   const signature=JSON.stringify(choices);
   if(host.dataset.choices!==signature){
@@ -462,7 +464,7 @@ function renderRuntimeChart(skipIfUnchanged=false){
   liveSeries=next;
   renderRuntimeLegend();
   const host=$('time-chart');
-  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,data.roles,liveChartScope),Math.max(140,host.clientWidth),data.snapshot?.pricing);
+  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,data.roles.filter(role=>!role.altium),liveChartScope),Math.max(140,host.clientWidth),data.snapshot?.pricing);
   liveChartPoints=plot.points;
   const pin=liveChartPoints.findIndex(point=>point.key===liveChartPin);
   if(pin<0)liveChartPin=null;
@@ -518,7 +520,8 @@ try{const saved=JSON.parse(localStorage.getItem('agent-dashboard-chart-position'
 const from=$('chart-from'),to=$('chart-to');
 if(liveMode){
   $('metrics-dock').hidden=true;$('metrics-dock').classList.add('runtime-live-chart');
-  $('metrics-dock').setAttribute('aria-label','Agent TPS 与估算 Cost');$('metrics-dock').querySelector('h2').textContent='Agent TPS 与估算 Cost';
+  const chartTitle=(altiumEnabled?'VASP · ':'')+'Agent TPS 与估算 Cost';
+  $('metrics-dock').setAttribute('aria-label',chartTitle);$('metrics-dock').querySelector('h2').textContent=chartTitle;
   $('runtime-chart-legend').hidden=false;
   $('metrics-dock').querySelector('.chart-window-icon').title='Agent 用量趋势';
   $('chart-cost').textContent='未知';$('chart-cost-unit').textContent='USD';
@@ -612,7 +615,7 @@ function openRuntimeTechnical(trigger){
   if(!entry)return false;
   const [kind,key]=entry;
   const item=kind==='task'||kind==='assignment'?data.tasks.find(task=>task.uiIndex===Number(key)):kind==='call'?data.calls.find(call=>call.uiIndex===Number(key)):
-    workflowStages(workflowDefinition,data.snapshot,data.tasks).find(stage=>stage.id===key);
+    workflowStages(workflowDefinition,data.snapshot,vaspTasks()).find(stage=>stage.id===key);
   if(!item)return false;
   hideIdentity();technicalTrigger=trigger;
   $('runtime-technical-title').textContent=kind==='assignment'?'派单指令':item.name??'调用技术详情';
@@ -625,16 +628,18 @@ technicalDialog.addEventListener('close',()=>{
   const focus=technicalTrigger?.isConnected?technicalTrigger:document.querySelector('#workflow-graph [aria-pressed=true]');
   focus?.focus({preventScroll:true});technicalTrigger=null;
 });
+function vaspTasks(){return data.tasks.filter(task=>task.cluster_id===data.snapshot?.source_id);}
 function renderWorkflow(){
   $('workflow-source').innerHTML=runtimeStatusMarkup(observation);
-  const stages=workflowStages(workflowDefinition,data.snapshot,liveMode?data.tasks:[]);
+  const tasks=liveMode?vaspTasks():[];
+  const stages=workflowStages(workflowDefinition,data.snapshot,tasks);
   const graphMarkup=workflowDiagram(stages,workflowSelection,workflowCompact.matches?3:5);
   if(graphMarkup!==workflowGraphMarkup){
     const focusStage=document.activeElement?.dataset.workflowStage;
     workflowGraph.innerHTML=graphMarkup;workflowGraphMarkup=graphMarkup;
     if(focusStage)workflowGraph.querySelector(`[data-workflow-stage="${focusStage}"]`)?.focus({preventScroll:true});
   }
-  const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),liveMode?data.tasks:[]);
+  const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),tasks);
   if(detailMarkup!==workflowDetailMarkup){workflowPane.innerHTML=detailMarkup;workflowDetailMarkup=detailMarkup;}
   if(idTooltipTrigger&&!idTooltipTrigger.isConnected)hideIdentity();
 }
@@ -650,7 +655,10 @@ workflowGraph.addEventListener('click',event=>{
 workflowCompact.addEventListener('change',()=>{if(workflowDialog.open)renderWorkflow();});
 
 function updateRuntime(){
-  const markup=runtimeStatusMarkup(observation);
+  const markup=altiumObservation?
+    `<span class="runtime-source-item"><b>VASP</b>${runtimeStatusMarkup(observation,observation.snapshot?.machine.name)}</span>`+
+    `<span class="runtime-source-item"><a href="http://127.0.0.1:8765/" title="打开 Altium 项目进度">Altium</a>${runtimeStatusMarkup(altiumObservation,'zy-windows-01')}</span>`:
+    runtimeStatusMarkup(observation);
   const status=$('runtime-source');status.hidden=false;
   if(status.innerHTML!==markup)status.innerHTML=markup;
   if(workflowDialog.open)renderWorkflow();
@@ -659,10 +667,13 @@ function applyRuntimeObservation(){
   if(activePointer!==null){runtimeDeferred=true;return;}
   runtimeDeferred=false;
   const snapshot=observation.snapshot;
+  const altium=altiumObservation?.snapshot;
   const key=snapshot?JSON.stringify({...snapshot,at:null}):null;
-  if(key!==fleetKey){
+  const altiumKey=altium?JSON.stringify({...altium,at:null}):null;
+  if(key!==fleetKey||altiumKey!==altiumFleetKey){
     if(snapshot?.source_id!==data.sourceId){selected=null;pending=data.sourceId?null:'fit';savedCamera=null;}
-    data=runtimeFleet(snapshot,workflowDefinition);fleetKey=key;render();
+    if(altium?.source_id!==data.altium?.source_id&&!selected)pending='fit';
+    data=runtimeFleet(snapshot,workflowDefinition,altium);fleetKey=key;altiumFleetKey=altiumKey;render();
   }else if(observation.status==='live'&&Date.parse(snapshot?.at)>Date.parse(data.snapshot?.at)){
     data.snapshot=snapshot;
     if(metricsOpen&&$('chart-range').value!=='all')renderRuntimeChart(true);
@@ -672,7 +683,11 @@ function applyRuntimeObservation(){
 async function refreshRuntime(){
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),4500);
-  observation=await fetchRuntime(()=>fetch('/api/runtime',{cache:'no-store',signal:controller.signal}),observation.snapshot);
+  const request=path=>fetch(path,{cache:'no-store',signal:controller.signal});
+  [observation,altiumObservation]=await Promise.all([
+    fetchRuntime(()=>request('/api/runtime'),observation.snapshot),
+    altiumEnabled?fetchRuntime(()=>request('/api/runtime/altium'),altiumObservation.snapshot,undefined,altiumSchema):null,
+  ]);
   clearTimeout(timeout);
   applyRuntimeObservation();setTimeout(refreshRuntime,5000);
 }
