@@ -59,6 +59,7 @@ const ui = {
   selectedType: null,
   selectedId: null,
   openQuotaKey: null,
+  expandedTasks: new Set(),
   inspectorTab: 'tasks',
   inspectorOpen: true,
   dockCollapsed: false,
@@ -114,6 +115,47 @@ function peerSparkline(calls, nowMs) {
   return out;
 }
 
+function buildAlertItems(mKey, stages, roles, health, error) {
+  const items = [];
+  for (const st of stages) {
+    if (st.uiStatus !== 'repair') continue;
+    const activeTasks = (st.tasks || []).filter(t => t.state === 'working' || t.state === 'submitted' || t.state === 'failed' || t.state === 'blocked');
+    const gateNote = st.gate?.decision && st.gate.decision !== 'unknown'
+      ? `门禁：${gateZh(st.gate.decision)}${st.gate.at ? ' (' + shortDateTime(st.gate.at) + ')' : ''}`
+      : `状态：${gateZh(st.status)}`;
+    const workNote = activeTasks.length
+      ? '当前任务：' + activeTasks.slice(0, 3).map(t => `${t.owner} ${t.name}`).join('；')
+      : (st.criterion || '等待复审或整改提交');
+    items.push({
+      kind: 'stage',
+      id: `${mKey}:${st.id}`,
+      tag: st.id,
+      title: `${st.id} ${gateZh(st.status)} · ${st.name}`,
+      detail: `${gateNote} · ${workNote}`,
+    });
+  }
+  for (const r of roles) {
+    if (!roleHasIssue(r)) continue;
+    items.push({
+      kind: 'agent',
+      id: r.id,
+      tag: r.peer,
+      title: `${r.name} ${statusZh(r.state)}`,
+      detail: r.liveTask || '执行异常',
+    });
+  }
+  if (health === 'failed' || health === 'unavailable') {
+    items.push({
+      kind: 'health',
+      id: mKey,
+      tag: '采集',
+      title: `来源连接异常 (${health})`,
+      detail: error || '采集快照暂不可用',
+    });
+  }
+  return items;
+}
+
 function buildLiveMachines() {
   const list = [];
   const specs = [
@@ -134,7 +176,9 @@ function buildLiveMachines() {
         stages: [], currentStage: '—', acceptedStages: 0, totalStages: 0,
         tasksDone: 0, tasksTotal: 0, tps: null, cost: null, costPartial: false, coverage: '0/0',
         codexWeekly: null,
-        alerts: 0, roles: [], calls: [], pricing: null, nowMs: Date.now(),
+        alerts: sp.obs?.status === 'failed' || sp.obs?.status === 'unavailable' ? 1 : 0,
+        alertItems: buildAlertItems(sp.key, [], [], sp.obs?.status || 'unavailable', sp.obs?.error),
+        roles: [], calls: [], pricing: null, nowMs: Date.now(),
       });
       continue;
     }
@@ -165,7 +209,6 @@ function buildLiveMachines() {
     const stats = runtimeUsageStats(mCalls);
     const readout = runtimeUsageReadout(stats, pricing);
     const nowMs = Date.parse(snap.at) || Date.now();
-    const alerts = mRoles.filter(roleHasIssue).length + stages.filter(s => s.uiStatus === 'repair').length;
 
     const roles = mRoles.map(r => {
       const peerCalls = sp.key === 'altium' ? mCalls.filter(c => c.peer === r.peer) : r.calls;
@@ -219,6 +262,7 @@ function buildLiveMachines() {
       };
     });
 
+    const alertItems = buildAlertItems(sp.key, stages, roles, sp.obs?.status || 'live', sp.obs?.error);
     list.push({
       key: sp.key,
       label: `${sp.label} · ${shortHost}`,
@@ -246,7 +290,8 @@ function buildLiveMachines() {
       rateTitle: readout.rateTitle,
       costTitle: readout.costTitle,
       codexWeekly: snap.codex_weekly || null,
-      alerts,
+      alerts: alertItems.length,
+      alertItems,
       roles,
       calls: mCalls,
       pricing,
@@ -325,7 +370,8 @@ function buildDemoMachines() {
       costPartial: sc.unknownCost > 0,
       coverage: `${sc.priced}/${sc.calls} 调用`,
       codexWeekly: {used_percent: idx === 0 ? 14 : idx === 1 ? 57 : 3, remaining_percent: idx === 0 ? 86 : idx === 1 ? 43 : 97, window_minutes: 10080, plan_type: 'prolite'},
-      alerts: roles.filter(roleHasIssue).length,
+      alerts: buildAlertItems(m.id, stages, roles, 'demo', null).length,
+      alertItems: buildAlertItems(m.id, stages, roles, 'demo', null),
       roles,
       calls: [],
       demoSeries: mSeries,
@@ -376,9 +422,12 @@ function renderTopbar(machines) {
   const scopeGroup = $('#scope-group');
   const multi = machines.length > 1;
   scopeGroup.innerHTML = (multi ? `<button class="seg-btn ${ui.scope === 'all' ? 'active' : ''}" type="button" data-scope="all">全部 (${machines.length})</button>` : '') +
-    machines.map(m => `<button class="seg-btn ${ui.scope === m.key ? 'active' : ''}" type="button" data-scope="${h(m.key)}">
-      <span class="seg-dot ${m.alerts ? 'warn' : m.health === 'stale' ? 'stale' : ''}"></span>${h(m.label)}
-    </button>`).join('');
+    machines.map(m => {
+      const tip = m.alertItems?.length ? `告警：${m.alertItems.map(a => a.title).join('；')}` : `${m.name} (${m.host})`;
+      return `<button class="seg-btn ${ui.scope === m.key ? 'active' : ''}" type="button" data-scope="${h(m.key)}" title="${h(tip)}">
+        <span class="seg-dot ${m.alerts ? 'warn' : m.health === 'stale' ? 'stale' : ''}"></span>${h(m.label)}
+      </button>`;
+    }).join('');
 
   const kpi = $('#global-kpi');
   if (ui.scope === 'all' && multi) {
@@ -433,7 +482,8 @@ function renderStageRail(machines) {
         ${icon}<span class="st-id">${h(st.id)}</span><span class="st-name">${h(st.name)}</span>
       </button>`;
     }).join('') : `<span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-dim)">${h(m.os)}</span>`;
-    const title = isFocused ? `点击取消聚焦 ${m.host}` : `点击聚焦 ${m.host}`;
+    const alertTip = m.alertItems?.length ? ' · 告警：' + m.alertItems.map(a => a.title).join('；') : '';
+    const title = (isFocused ? `点击取消聚焦 ${m.host}` : `点击聚焦 ${m.host}`) + alertTip;
     return `<div class="stage-rail-row ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-rail-machine="${h(m.key)}" title="${h(title)}">
       <button class="rail-meta" type="button" data-rail-machine="${h(m.key)}" title="${h(title)}">
         <span class="rail-meta-left"><span class="rail-dot ${dotCls}"></span><span class="rail-cluster-name">${h(m.label)}</span></span>
@@ -584,7 +634,7 @@ function renderTopology(machines) {
               <span class="cluster-name">${h(m.name)}</span>
               <span class="proto-badge">${h(m.protocol)}</span>
               ${isFocused ? '<span class="focus-pill"><span class="fdot"></span>当前焦点</span>' : ''}
-              ${m.alerts ? `<span class="alert-chip">▲ ${m.alerts}</span>` : ''}
+              ${m.alerts ? `<button class="alert-chip" type="button" data-open-alert="${h(m.key)}" title="${h(m.alertItems.map(a => a.title + ' — ' + a.detail).join('\n') + '\n点击查看告警详情')}">▲ ${m.alerts}</button>` : ''}
             </div>
             <div class="cluster-sub">${h(m.host)} · ${h(m.os)} · ${h(m.sourceTime)}</div>
           </div>
@@ -1000,6 +1050,7 @@ function renderInspector(machines) {
               <span>${h(m.host)}</span>
               <span>TPS ${m.tps !== null ? m.tps.toFixed(1) : '—'} · ${fmtUsd(m.cost)}</span>
             </div>
+            ${m.alertItems?.length ? `<div class="alert-inline-strip" data-open-alert="${h(m.key)}" title="${h(m.alertItems[0].detail)}"><span>▲</span><span style="overflow:hidden;text-overflow:ellipsis">${h(m.alertItems[0].title)}</span></div>` : ''}
           </div>`).join('')}
       </div>`;
     return;
@@ -1031,6 +1082,10 @@ function renderInspector(machines) {
         <div class="insp-kpi-box" title="${h(m.costTitle || '')}"><div class="lbl">Est. Cost</div><div class="val">${fmtUsd(m.cost)}</div><div class="sub">${h(m.coverage)}</div></div>
       </div>
       <div class="insp-scroll">
+        ${m.alertItems?.length ? `<div class="alert-banner">${m.alertItems.map(a => `<button class="alert-banner-item" type="button" ${a.kind === 'stage' ? `data-stage="${h(a.id)}"` : a.kind === 'agent' ? `data-agent="${h(a.id)}"` : ''}>
+          <div class="alert-banner-title"><span>▲</span><span>${h(a.title)}</span></div>
+          <div class="alert-banner-detail">${h(a.detail)}</div>
+        </button>`).join('')}</div>` : ''}
         <div style="display:flex;gap:8px;margin-bottom:12px">
           <button class="mini-btn primary" type="button" style="flex:1;justify-content:center;height:28px" data-enter-scope="${h(m.key)}">${ui.scope === m.key ? '返回全部集群' : '放大单机拓扑视图 →'}</button>
           <button class="mini-btn" type="button" style="height:28px" data-jump-dag="${h(m.key)}">查看总流程</button>
@@ -1076,6 +1131,13 @@ function renderInspector(machines) {
         <div class="insp-kpi-box"><div class="lbl">决定时间</div><div class="val" style="font-size:12px">${h(shortTime(st.gate?.at))}</div><div class="sub">${h(gateZh(st.gate?.decision || st.status))}</div></div>
       </div>
       <div class="insp-scroll">
+        ${st.uiStatus === 'repair' ? (() => {
+          const item = m.alertItems?.find(a => a.kind === 'stage' && a.id === `${m.key}:${st.id}`);
+          return `<div class="alert-banner">
+            <div class="alert-banner-title"><span>▲</span><span>红标原因：${h(gateZh(st.status))}</span></div>
+            <div class="alert-banner-detail">${h(item ? item.detail : '阶段门禁未通过，正在整改或等待复审')}</div>
+          </div>`;
+        })() : ''}
         <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:6px">验收条件</div>
         <div class="criterion-box">${h(st.criterion || '无验收条件')}</div>
         ${liveMode && (st.evidence?.length || st.gate?.review_task_id) ? `<button class="mini-btn primary" type="button" style="margin-bottom:12px" data-tech-stage="${h(m.key)}:${h(st.id)}">查看阶段技术详情</button>` : ''}
@@ -1194,22 +1256,32 @@ function taskCardMarkup(t, allTasks) {
   const cb = liveMode ? callbackSummary(t, allTasks) : null;
   const tid = liveMode ? runtimeIdentity('task', t, allTasks) : t.id;
   const st = t.state === 'working' ? 'running' : t.state;
-  return `<div class="task-item">
+  const key = String(tid || t.uiIndex || t.name || '');
+  const expanded = ui.expandedTasks.has(key);
+  const fullPreview = preview ? (preview.text + (preview.more ? '…' : '')) : (t.description || '');
+  const snippet = fullPreview ? fullPreview.replace(/\s+/g, ' ').trim() : '';
+  return `<div class="task-item collapsible ${expanded ? 'expanded' : ''}" data-toggle-task="${h(key)}" aria-expanded="${expanded ? 'true' : 'false'}">
     <div class="task-item-top">
-      <span class="task-item-title">${h(t.name)}</span>
-      <span class="status-label ${h(st)}" style="padding:2px 7px;font-size:10.5px"><span class="dot"></span>${h(statusZh(t.state))}</span>
+      <div class="task-title-left">
+        <span class="task-chevron" aria-hidden="true">▸</span>
+        <span class="task-item-title" title="${h(t.name)}">${h(t.name)}</span>
+      </div>
+      <span class="status-label ${h(st)}" style="padding:2px 7px;font-size:10.5px;flex-shrink:0"><span class="dot"></span>${h(statusZh(t.state))}</span>
     </div>
     <div class="task-meta-row">
       ${t.stage ? `<span class="task-stage-tag">${h(t.stage)}</span>` : ''}
       <span>${h(t.source_peer || t.owner || '')}</span>
       ${t.updated_at ? `<span>·</span><span>${h(shortTime(t.updated_at))}</span>` : ''}
-      ${cb ? `<span>·</span><span>回调: ${h(cb)}</span>` : ''}
+      ${snippet ? `<span class="task-snippet-sep">·</span><span class="task-snippet">${h(snippet)}</span>` : ''}
     </div>
-    ${preview ? `<div class="task-preview">${h(preview.text)}${preview.more ? '…' : ''}</div>` : (t.description ? `<div class="task-preview">${h(t.description)}</div>` : '')}
-    <div class="task-actions">
-      ${assign ? `<button class="mini-btn primary" type="button" data-tech-assignment="${t.uiIndex}">查看派单</button>` : ''}
-      ${liveMode && t.uiIndex !== undefined ? `<button class="mini-btn" type="button" data-tech-task="${t.uiIndex}">技术详情</button>` : ''}
-      ${tid ? `<button class="mini-btn" type="button" data-copy-id="${h(tid)}">复制 ID</button>` : ''}
+    <div class="task-expand-body">
+      ${cb ? `<div class="task-meta-row" style="margin-top:0;margin-bottom:6px"><span>回调: ${h(cb)}</span></div>` : ''}
+      ${fullPreview ? `<div class="task-preview">${h(fullPreview)}</div>` : '<div class="task-preview" style="color:var(--text-muted)">暂无附加说明</div>'}
+      <div class="task-actions">
+        ${assign ? `<button class="mini-btn primary" type="button" data-tech-assignment="${t.uiIndex}">查看派单</button>` : ''}
+        ${liveMode && t.uiIndex !== undefined ? `<button class="mini-btn" type="button" data-tech-task="${t.uiIndex}">技术详情</button>` : ''}
+        ${tid ? `<button class="mini-btn" type="button" data-copy-id="${h(tid)}">复制 ID</button>` : ''}
+      </div>
     </div>
   </div>`;
 }
@@ -1364,7 +1436,7 @@ function openTechModal(kind, item, title, meta = '') {
 
 /* ================= EVENTS ================= */
 document.addEventListener('dblclick', e => {
-  if (e.target.closest('[data-quota-ring]')) return;
+  if (e.target.closest('[data-quota-ring], [data-open-alert]')) return;
   const hdr = e.target.closest('[data-focus-cluster]');
   if (!hdr) return;
   const key = hdr.dataset.focusCluster;
@@ -1399,6 +1471,29 @@ document.addEventListener('click', e => {
     const machines = getMachines();
     renderTopology(machines);
     renderQuotaPopover(machines);
+  }
+
+  const openAlert = e.target.closest('[data-open-alert]');
+  if (openAlert) {
+    const key = openAlert.dataset.openAlert;
+    const m = getMachines().find(x => x.key === key);
+    const first = m?.alertItems?.[0];
+    ui.dockMachine = key;
+    ui.dockPeer = 'all';
+    ui.inspectorOpen = true;
+    ui.activeZone = 'inspector';
+    if (first?.kind === 'stage') {
+      ui.selectedType = 'stage';
+      ui.selectedId = first.id;
+    } else if (first?.kind === 'agent') {
+      ui.selectedType = 'agent';
+      ui.selectedId = first.id;
+    } else {
+      ui.selectedType = 'cluster';
+      ui.selectedId = key;
+    }
+    renderAll();
+    return;
   }
 
   const scopeBtn = e.target.closest('[data-scope]');
@@ -1561,6 +1656,20 @@ document.addEventListener('click', e => {
     const [mKey, stId] = techStage.dataset.techStage.split(':');
     const st = getMachines().find(x => x.key === mKey)?.stages.find(s => s.id === stId);
     if (st) openTechModal('stage', st, `${st.id} ${st.name}`, '阶段技术详情');
+    return;
+  }
+
+  const toggleTask = e.target.closest('[data-toggle-task]');
+  if (toggleTask) {
+    const key = toggleTask.dataset.toggleTask;
+    if (ui.expandedTasks.has(key)) ui.expandedTasks.delete(key);
+    else ui.expandedTasks.add(key);
+    const scroller = $('#inspector .insp-scroll');
+    const scrollTop = scroller ? scroller.scrollTop : 0;
+    ui.activeZone = 'inspector';
+    renderInspector(getMachines());
+    const nextScroller = $('#inspector .insp-scroll');
+    if (nextScroller) nextScroller.scrollTop = scrollTop;
     return;
   }
 
