@@ -21,6 +21,7 @@
 
     <div class="topbar-right">
       <button class="icon-btn" type="button" id="open-cmd" title="搜索 (⌘K 或 /)"><span>⌕</span><span class="kbd">⌘K</span></button>
+      <button class="icon-btn active" type="button" id="toggle-telemetry" title="显示或隐藏遥测悬浮窗">遥测</button>
       <button class="icon-btn active" type="button" id="toggle-inspector" title="切换右侧检查器">检查器</button>
       <a class="icon-btn" href="design.html" title="设计依据">依据</a>
       <button class="live-pill" type="button" id="live-pill" title="运行连接与刷新状态">
@@ -71,28 +72,36 @@
       <section class="alt-view" id="dag-view" aria-label="总流程阶段图" hidden></section>
       <section class="alt-view" id="traces-view" aria-label="并行执行时间线" hidden></section>
 
-      <section class="telemetry-dock" id="telemetry-dock" aria-label="实时用量遥测">
-        <div class="dock-bar">
+      <button class="telemetry-fab" type="button" id="telemetry-fab" hidden title="打开遥测悬浮窗">
+        <span class="fab-dot" aria-hidden="true"></span>
+        <span>遥测</span>
+        <span class="mono" id="fab-summary">—</span>
+      </button>
+
+      <section class="telemetry-dock floating" id="telemetry-dock" aria-label="实时用量遥测悬浮窗">
+        <div class="dock-bar" id="dock-drag-handle" title="拖动调整悬浮窗位置">
           <div class="dock-left">
-            <button class="dock-title" type="button" id="toggle-dock">
-              <span id="dock-chevron" aria-hidden="true">▾</span>
-              <span>遥测</span>
-            </button>
+            <span class="dock-grip" aria-hidden="true">⋮⋮</span>
+            <span class="dock-title-text">遥测</span>
             <div class="seg-group" id="dock-machine-group" role="tablist" aria-label="遥测机器切换"></div>
             <div class="dock-metrics-inline">
               <span id="dock-tps-wrap">TPS <b id="dock-tps">—</b></span>
               <span id="dock-cost-wrap">Cost <b id="dock-cost">—</b></span>
-              <span class="dock-cov" id="dock-cov"></span>
             </div>
           </div>
           <div class="dock-right">
-            <div class="dock-chip-row" id="peer-filter-row" role="group" aria-label="角色筛选"></div>
             <div class="seg-group" role="group" aria-label="时间范围">
               <button class="seg-btn dock-range-btn" type="button" data-range="15">15m</button>
               <button class="seg-btn dock-range-btn" type="button" data-range="60">1h</button>
               <button class="seg-btn dock-range-btn active" type="button" data-range="all">全程</button>
             </div>
+            <button class="dock-win-btn" type="button" id="dock-size-toggle" title="切换悬浮窗宽度">⤢</button>
+            <button class="dock-win-btn" type="button" id="toggle-dock" title="收起为左下角胶囊" aria-label="关闭遥测悬浮窗">✕</button>
           </div>
+        </div>
+        <div class="dock-subbar">
+          <div class="dock-chip-row" id="peer-filter-row" role="group" aria-label="角色筛选"></div>
+          <span class="dock-cov" id="dock-cov"></span>
         </div>
         <div class="dock-body">
           <div class="chart-pane">

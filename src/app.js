@@ -32,6 +32,8 @@ const ui = {
   inspectorTab: 'tasks',
   inspectorOpen: true,
   dockCollapsed: false,
+  dockWide: false,
+  dockPos: null,
   dockMachine: null,
   dockPeer: 'all',
   dockRange: 'all',
@@ -688,13 +690,15 @@ function renderTracesView(machines) {
   `;
 }
 
-/* ================= BOTTOM TELEMETRY DOCK ================= */
-function buildSvgChart(seriesTracks, field, unit, emptyMsg) {
+/* ================= FLOATING TELEMETRY WINDOW ================= */
+function buildSvgChart(wrapEl, seriesTracks, field, unit, emptyMsg) {
   const allPts = seriesTracks.flatMap(t => t.points).filter(p => Number.isFinite(p[field]));
   if (!allPts.length) {
     return `<div style="height:100%;display:grid;place-items:center;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);text-align:center;padding:0 12px">${h(emptyMsg || '暂无区间记录')}</div>`;
   }
-  const W = 460, H = 104, padL = 42, padR = 12, padT = 8, padB = 22;
+  const W = Math.max(240, Math.round(wrapEl?.clientWidth || 330));
+  const H = Math.max(116, Math.round(wrapEl?.clientHeight || 152));
+  const padL = 44, padR = 14, padT = 10, padB = 22;
   const maxVal = Math.max(...allPts.map(p => p[field]), 0.0001) * 1.12;
   const minT = Math.min(...allPts.map(p => p.time));
   const maxT = Math.max(...allPts.map(p => p.time));
@@ -706,14 +710,14 @@ function buildSvgChart(seriesTracks, field, unit, emptyMsg) {
     const y = padT + ((H - padT - padB) * i) / 2;
     const val = maxVal * (1 - i / 2);
     const lbl = unit === '$' ? (val >= 10 ? '$' + val.toFixed(0) : '$' + val.toFixed(2)) : val.toFixed(0);
-    grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.05)" stroke-dasharray="2 3"/>
-      <text x="${padL - 6}" y="${y + 3}" text-anchor="end" fill="#606a7b" font-family="var(--font-mono)" font-size="9">${lbl}</text>`;
+    grid += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-dasharray="2 3"/>
+      <text x="${padL - 7}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#7c8799" font-family="var(--font-mono)" font-size="10">${lbl}</text>`;
   }
   const xTicks = minT === maxT ? [minT] : [minT, minT + spanT * 0.5, maxT];
   xTicks.forEach((t, i) => {
     const x = minT === maxT ? (padL + W - padR) / 2 : padL + ((W - padL - padR) * (t - minT)) / spanT;
     const anchor = i === 0 && xTicks.length > 1 ? 'start' : i === xTicks.length - 1 && xTicks.length > 1 ? 'end' : 'middle';
-    grid += `<text x="${x.toFixed(1)}" y="${H - 3}" text-anchor="${anchor}" fill="#606a7b" font-family="var(--font-mono)" font-size="9">${shortTime(new Date(t).toISOString())}</text>`;
+    grid += `<text x="${x.toFixed(1)}" y="${H - 4}" text-anchor="${anchor}" fill="#7c8799" font-family="var(--font-mono)" font-size="10">${shortTime(new Date(t).toISOString())}</text>`;
   });
 
   let paths = '';
@@ -724,23 +728,37 @@ function buildSvgChart(seriesTracks, field, unit, emptyMsg) {
       return [x, y, p[field], p.at];
     });
     if (!pts.length) return;
-    // Downsample visual circles when dense (>28 points) while keeping full path fidelity
     const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
     if (seriesTracks.length === 1 && pts.length > 1) {
       const gid = `grad-${gradKey}-${ti}`;
       const area = `${d} L${pts.at(-1)[0].toFixed(1)},${H - padB} L${pts[0][0].toFixed(1)},${H - padB} Z`;
-      paths += `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${tr.color}" stop-opacity="0.18"/><stop offset="100%" stop-color="${tr.color}" stop-opacity="0.01"/></linearGradient></defs><path d="${area}" fill="url(#${gid})"/>`;
+      paths += `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${tr.color}" stop-opacity="0.20"/><stop offset="100%" stop-color="${tr.color}" stop-opacity="0.01"/></linearGradient></defs><path d="${area}" fill="url(#${gid})"/>`;
     }
-    paths += `<path d="${d}" fill="none" stroke="${tr.color}" stroke-width="${seriesTracks.length === 1 ? 1.8 : 1.35}" stroke-linecap="round" stroke-linejoin="round" ${tr.dashed ? 'stroke-dasharray="4 3"' : ''}/>`;
+    paths += `<path d="${d}" fill="none" stroke="${tr.color}" stroke-width="${seriesTracks.length === 1 ? 1.8 : 1.4}" stroke-linecap="round" stroke-linejoin="round" ${tr.dashed ? 'stroke-dasharray="4 3"' : ''}/>`;
     const step = Math.max(1, Math.ceil(pts.length / 22));
     pts.forEach((p, idx) => {
       if (idx % step === 0 || idx === pts.length - 1) {
-        paths += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.3" fill="#0e1015" stroke="${tr.color}" stroke-width="1.35"><title>${h(tr.name)} · ${shortTime(p[3])}: ${unit === '$' ? fmtUsdExact(p[2]) : p[2].toFixed(1) + ' tok/s'}</title></circle>`;
+        paths += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.6" fill="#0d1016" stroke="${tr.color}" stroke-width="1.5"><title>${h(tr.name)} · ${shortTime(p[3])}: ${unit === '$' ? fmtUsdExact(p[2]) : p[2].toFixed(1) + ' tok/s'}</title></circle>`;
       }
     });
   });
 
-  return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${paths}</svg>`;
+  return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}">${grid}${paths}</svg>`;
+}
+
+function positionFloatingDock(pos = ui.dockPos) {
+  const dock = $('#telemetry-dock');
+  const host = dock?.parentElement;
+  if (!dock || !host || ui.dockCollapsed) return;
+  const pad = 14;
+  const maxX = Math.max(pad, host.clientWidth - dock.offsetWidth - pad);
+  const maxY = Math.max(pad, host.clientHeight - dock.offsetHeight - pad);
+  const x = Math.max(pad, Math.min(maxX, pos ? pos.x : pad));
+  const y = Math.max(pad, Math.min(maxY, pos ? pos.y : maxY));
+  ui.dockPos = {x, y};
+  dock.style.left = `${x}px`;
+  dock.style.top = `${y}px`;
+  dock.style.bottom = 'auto';
 }
 
 function renderTelemetryDock(machines) {
@@ -750,6 +768,9 @@ function renderTelemetryDock(machines) {
 
   const minutes = ui.dockRange === 'all' ? null : Number(ui.dockRange);
 
+  const tpsWrap = $('#tps-chart-wrap');
+  const costWrap = $('#cost-chart-wrap');
+
   if (!liveMode) {
     const m = machines.find(x => x.key === ui.dockMachine) || machines[0];
     const pts = (m?.demoSeries || []).map((b, i) => ({time: Date.now() - (22 - i) * 60000, at: new Date(Date.now() - (22 - i) * 60000).toISOString(), rate: b.tps, cost: b.knownCost}));
@@ -758,11 +779,12 @@ function renderTelemetryDock(machines) {
     $('#dock-tps').textContent = m?.tps !== null ? m.tps.toFixed(1) : '—';
     $('#dock-cost').textContent = fmtUsd(m?.cost);
     $('#dock-cov').textContent = m?.coverage || '';
+    $('#fab-summary').textContent = `${m?.tps !== null ? m.tps.toFixed(1) + ' tok/s' : '—'} · ${fmtUsd(m?.cost)}`;
     $('#peer-filter-row').innerHTML = '';
     $('#chart-tps-peak').textContent = '示例趋势';
     $('#chart-cost-total').textContent = fmtUsd(acc);
-    $('#tps-chart-wrap').innerHTML = buildSvgChart([{name: m?.name || 'Demo', color: '#38bdf8', points: cumPts}], 'rate', 'tps');
-    $('#cost-chart-wrap').innerHTML = buildSvgChart([{name: m?.name || 'Demo', color: '#cbd5e1', points: cumPts}], 'cost', '$');
+    tpsWrap.innerHTML = buildSvgChart(tpsWrap, [{name: m?.name || 'Demo', color: '#38bdf8', points: cumPts}], 'rate', 'tps');
+    costWrap.innerHTML = buildSvgChart(costWrap, [{name: m?.name || 'Demo', color: '#cbd5e1', points: cumPts}], 'cost', '$');
     return;
   }
 
@@ -783,11 +805,12 @@ function renderTelemetryDock(machines) {
     $('#dock-tps').textContent = firstTps !== null ? firstTps.toFixed(1) : '未知';
     $('#dock-cost').textContent = costCount ? fmtUsd(totalCost) : '未知';
     $('#dock-cov').textContent = `${machines.length} 机对比`;
+    $('#fab-summary').textContent = `${firstTps !== null ? firstTps.toFixed(1) + ' tok/s' : 'TPS 未知'} · ${costCount ? fmtUsd(totalCost) : '—'}`;
     $('#peer-filter-row').innerHTML = machines.map((m, i) => `<span class="peer-filter-btn active" style="cursor:default"><span class="peer-dot" style="background:${palette[i % palette.length]}"></span>${h(m.shortLabel)}</span>`).join('');
     $('#chart-tps-peak').textContent = firstTps !== null ? `当前 ${firstTps.toFixed(1)} tok/s` : 'TPS 未知';
     $('#chart-cost-total').textContent = costCount ? `合计 ${fmtUsd(totalCost)}` : '未知';
-    $('#tps-chart-wrap').innerHTML = buildSvgChart(tpsTracks, 'rate', 'tps', '暂无区间 TPS 数据');
-    $('#cost-chart-wrap').innerHTML = buildSvgChart(costTracks, 'cost', '$', '暂无区间费用数据');
+    tpsWrap.innerHTML = buildSvgChart(tpsWrap, tpsTracks, 'rate', 'tps', '暂无区间 TPS 数据');
+    costWrap.innerHTML = buildSvgChart(costWrap, costTracks, 'cost', '$', '暂无区间费用数据');
     return;
   }
 
@@ -799,9 +822,11 @@ function renderTelemetryDock(machines) {
   const ro = runtimeUsageReadout(st, m.pricing);
   $('#dock-tps').textContent = ro.rate;
   $('#dock-tps-wrap').title = ro.rateTitle;
-  $('#dock-cost').textContent = Number.isFinite(st.cost) ? (st.priced < st.count ? '部分 ' : '') + fmtUsd(st.cost) : '未知';
+  const costShort = Number.isFinite(st.cost) ? (st.priced < st.count ? '部分 ' : '') + fmtUsd(st.cost) : '未知';
+  $('#dock-cost').textContent = costShort;
   $('#dock-cost-wrap').title = ro.costTitle;
   $('#dock-cov').textContent = ro.coverage;
+  $('#fab-summary').textContent = `${m.shortLabel} · ${ro.rate !== '未知' ? ro.rate + ' tok/s' : 'TPS 未知'} · ${costShort}`;
 
   const peerBtns = [
     {id: 'all', label: '汇总', title: '整机汇总', color: '#38bdf8'},
@@ -819,8 +844,8 @@ function renderTelemetryDock(machines) {
 
   $('#chart-tps-peak').textContent = validTps.length ? `峰值 ${Math.max(...validTps).toFixed(1)} tok/s` : 'TPS 未知';
   $('#chart-cost-total').textContent = Number.isFinite(st.cost) ? `${st.priced < st.count ? '部分 ' : ''}${fmtUsdExact(st.cost)}` : '未知';
-  $('#tps-chart-wrap').innerHTML = buildSvgChart(tpsTracks, 'rate', 'tps', `${m.host} 区间响应缺少起止计时 · TPS 暂不可归因`);
-  $('#cost-chart-wrap').innerHTML = buildSvgChart(costTracks, 'cost', '$', '暂无可估算费用记录');
+  tpsWrap.innerHTML = buildSvgChart(tpsWrap, tpsTracks, 'rate', 'tps', `${m.host} 区间响应缺少起止计时 · TPS 暂不可归因`);
+  costWrap.innerHTML = buildSvgChart(costWrap, costTracks, 'cost', '$', '暂无可估算费用记录');
   $$('[data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === ui.dockRange));
 }
 
@@ -1073,14 +1098,20 @@ function renderAll(shouldFit = false) {
   renderInspector(machines);
 
   $('#toggle-inspector').classList.toggle('active', ui.inspectorOpen);
+  $('#toggle-telemetry').classList.toggle('active', !ui.dockCollapsed);
   $('#telemetry-dock').classList.toggle('collapsed', ui.dockCollapsed);
-  $('#dock-chevron').textContent = ui.dockCollapsed ? '▸' : '▾';
+  $('#telemetry-dock').classList.toggle('wide', ui.dockWide);
+  $('#telemetry-fab').hidden = !ui.dockCollapsed;
   $('#stage-rail').classList.toggle('zone-active', ui.activeZone === 'rail');
   $('#telemetry-dock').classList.toggle('zone-active', ui.activeZone === 'dock');
   $('#inspector').classList.toggle('zone-active', ui.activeZone === 'inspector');
   $$('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
 
-  if (shouldFit && ui.view === 'topology') requestAnimationFrame(fitCanvas);
+  requestAnimationFrame(() => {
+    positionFloatingDock();
+    if (!ui.dockCollapsed) renderTelemetryDock(machines);
+    if (shouldFit && ui.view === 'topology') fitCanvas();
+  });
 }
 
 /* ================= UNIFIED CROSS-PANEL FOCUS ================= */
@@ -1316,7 +1347,18 @@ document.addEventListener('click', e => {
   }
 
   if (e.target.closest('#close-insp') || e.target.closest('#toggle-inspector')) { ui.inspectorOpen = !ui.inspectorOpen; renderAll(ui.view === 'topology'); return; }
-  if (e.target.closest('#toggle-dock')) { ui.dockCollapsed = !ui.dockCollapsed; renderAll(ui.view === 'topology'); return; }
+  if (e.target.closest('#toggle-dock') || e.target.closest('#toggle-telemetry') || e.target.closest('#telemetry-fab')) {
+    ui.dockCollapsed = !ui.dockCollapsed;
+    if (!ui.dockCollapsed) ui.activeZone = 'dock';
+    renderAll(false);
+    return;
+  }
+  if (e.target.closest('#dock-size-toggle')) {
+    ui.dockWide = !ui.dockWide;
+    ui.activeZone = 'dock';
+    renderAll(false);
+    return;
+  }
   if (e.target.closest('#open-cmd')) { openCmd(); return; }
   if (e.target.closest('#close-tech') || e.target === $('#tech-modal')) { $('#tech-modal').hidden = true; return; }
   if (e.target === $('#cmd-modal')) { closeCmd(); return; }
@@ -1384,7 +1426,41 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'Escape') { closeCmd(); $('#tech-modal').hidden = true; }
   else if (e.key.toLowerCase() === 'f' && document.activeElement.tagName !== 'INPUT') fitCanvas();
 });
-window.addEventListener('resize', () => { if (ui.view === 'topology') fitCanvas(); });
+/* Floating Telemetry Window Drag */
+try {
+  const saved = JSON.parse(localStorage.getItem('agent-workbench-dock-pos') || 'null');
+  if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) ui.dockPos = saved;
+} catch {}
+let dockDrag = null;
+const dockHandle = $('#dock-drag-handle');
+dockHandle.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || e.target.closest('button')) return;
+  const dock = $('#telemetry-dock');
+  positionFloatingDock();
+  dockDrag = {id: e.pointerId, startX: e.clientX, startY: e.clientY, origX: ui.dockPos.x, origY: ui.dockPos.y};
+  dockHandle.setPointerCapture(e.pointerId);
+  dock.classList.add('dragging');
+  ui.activeZone = 'dock';
+  e.preventDefault();
+});
+dockHandle.addEventListener('pointermove', e => {
+  if (!dockDrag || dockDrag.id !== e.pointerId) return;
+  positionFloatingDock({x: dockDrag.origX + (e.clientX - dockDrag.startX), y: dockDrag.origY + (e.clientY - dockDrag.startY)});
+});
+const endDockDrag = () => {
+  if (!dockDrag) return;
+  $('#telemetry-dock').classList.remove('dragging');
+  dockDrag = null;
+  try { localStorage.setItem('agent-workbench-dock-pos', JSON.stringify(ui.dockPos)); } catch {}
+};
+dockHandle.addEventListener('pointerup', endDockDrag);
+dockHandle.addEventListener('pointercancel', endDockDrag);
+
+window.addEventListener('resize', () => {
+  positionFloatingDock();
+  if (!ui.dockCollapsed) renderTelemetryDock(getMachines());
+  if (ui.view === 'topology') fitCanvas();
+});
 
 /* ================= LIVE POLLING ================= */
 let initialFitDone = false;
