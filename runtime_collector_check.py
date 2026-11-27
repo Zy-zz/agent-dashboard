@@ -610,6 +610,75 @@ class CollectorCheck(unittest.TestCase):
         self.assertAlmostEqual(by_group["group-02"], 2.75)
         self.assertAlmostEqual(sum(by_group.values()), sum(a["cost_usd"] for a in snap["agents"]))
 
+    def test_altium_inflight_group_tps(self):
+        import altium_collector as ac
+        t1 = "11111111-1111-4111-8111-111111111111"
+        t2 = "22222222-2222-4222-8222-222222222222"
+        root = "33333333-3333-4333-8333-333333333333"
+        raw = {
+            "schema": 1,
+            "generated_utc": "2026-11-27T09:43:00Z",
+            "root_session_id": root,
+            "machine": {"os": "Windows Server 2022"},
+            "phases": [{"id": "P9", "name": "Visual Parity", "state": "repair_in_progress"}],
+            "a2a": {
+                "schema": 1,
+                "runtime_at": "2026-11-27T09:43:00Z",
+                "backend": "codex-cli",
+                "active_group_id": "group-02",
+                "groups": [
+                    {
+                        "id": "group-01", "name": "P9 Initial", "stages": ["P9"], "status": "completed",
+                        "created_at": "2026-11-26T05:00:00Z", "archived_at": "2026-11-27T09:40:00Z",
+                        "launched_by": "operator", "peers": ["worker-01"],
+                    },
+                    {
+                        "id": "group-02", "name": "P9 REA", "stages": ["P9"], "status": "active",
+                        "created_at": "2026-11-27T09:40:00Z",
+                        "launched_by": "governor", "peers": ["worker-01"],
+                    },
+                ],
+                "agents": [
+                    {"id": "governor", "role": "coordination", "response_count": 1, "timed_responses": 1, "priced_responses": 1, "tps": 20.0, "priced_subtotal_usd": 1.0},
+                    {"id": "worker-01", "role": "implementation", "response_count": 5, "timed_responses": 1, "priced_responses": 5, "tps": 10.0, "priced_subtotal_usd": 5.0},
+                ],
+                "tasks": [
+                    {"id": t1, "peer_id": "worker-01", "phase": "P9", "group_id": "group-01", "task_category": "implementation", "state": "completed", "created_utc": "2026-11-26T06:00:00Z", "completed_utc": "2026-11-26T06:01:00Z"},
+                    {"id": t2, "peer_id": "worker-01", "phase": "P9", "group_id": "group-02", "task_category": "implementation", "state": "working", "created_utc": "2026-11-27T09:41:00Z"},
+                ],
+                "invocations": [
+                    {"peer": "worker-01", "task_id": t1, "run": 1, "started_at": "2026-11-26T06:00:00Z", "finished_at": "2026-11-26T06:01:00Z"},
+                    {"peer": "worker-01", "task_id": t2, "run": 1, "started_at": "2026-11-27T09:41:00.000Z", "finished_at": None},
+                ],
+                "requests": [
+                    {"response_id": "resp_g1", "peer_id": "worker-01", "a2a_task_id": t1, "invocation_run": 1, "group_id": "group-01", "response_completed": True, "association_state": "unique_invocation_interval", "recorded_utc": "2026-11-26T06:00:30Z", "output_tokens": 600, "estimate_usd": 1.0},
+                    {"response_id": "resp_g2_a", "peer_id": "worker-01", "a2a_task_id": t2, "invocation_run": 1, "group_id": "group-02", "response_completed": True, "association_state": "unique_invocation_interval", "recorded_utc": "2026-11-27T09:41:10.000Z", "output_tokens": 500, "estimate_usd": 1.0},
+                    {"response_id": "resp_g2_b", "peer_id": "worker-01", "a2a_task_id": t2, "invocation_run": 1, "group_id": "group-02", "response_completed": True, "association_state": "unique_invocation_interval", "recorded_utc": "2026-11-27T09:41:10.000Z", "output_tokens": 300, "estimate_usd": 1.0},
+                    {"response_id": "resp_g2_c", "peer_id": "worker-01", "a2a_task_id": t2, "invocation_run": 1, "group_id": "group-02", "response_completed": True, "association_state": "unique_invocation_interval", "recorded_utc": "2026-11-27T09:41:20.250100Z", "output_tokens": 400, "estimate_usd": 1.0},
+                    {"response_id": "resp_g2_d", "peer_id": "worker-01", "a2a_task_id": t2, "invocation_run": 1, "group_id": "group-02", "response_completed": True, "association_state": "unique_invocation_interval", "recorded_utc": "2026-11-27T09:41:20.250900Z", "output_tokens": 800, "estimate_usd": 1.0},
+                    {"response_id": "resp_gov", "peer_id": "governor", "group_id": "group-02", "response_completed": True, "association_state": "unique_invocation_interval", "started_utc": "2026-11-27T09:40:10Z", "ended_utc": "2026-11-27T09:40:40Z", "output_tokens": 600, "estimate_usd": 1.0},
+                ],
+                "gates": {"P9": {"decision": "unknown"}},
+            },
+        }
+        snap = ac.project(raw)
+        g2_w1 = [r for r in snap["responses"] if r["peer"] == "worker-01" and r["group_id"] == "group-02"]
+        self.assertEqual(len(g2_w1), 4)
+        for sample in g2_w1:
+            self.assertIn("start", sample)
+            self.assertIn("output_tokens", sample)
+            self.assertGreater(ac.stamp_ms(sample["at"]), ac.stamp_ms(sample["start"]))
+        tps_g2, timed_g2 = ac.coalesced_tps(g2_w1)
+        self.assertEqual(timed_g2, 4)
+        self.assertAlmostEqual(tps_g2, 2000 / 20.2509, places=2)
+        w1 = next(a for a in snap["agents"] if a["id"] == "worker-01")
+        self.assertEqual(w1["timed_responses"], 5)
+        self.assertAlmostEqual(w1["tps"], 2600 / (60.0 + 20.2509), places=2)
+        by_group = {}
+        for r in snap["responses"]:
+            by_group[r["group_id"]] = by_group.get(r["group_id"], 0.0) + r["usd"]
+        self.assertAlmostEqual(sum(by_group.values()), sum(a["cost_usd"] for a in snap["agents"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,13 @@ def timestamp(value):
     return utc_stamp(re.sub(r"(\.\d{6})\d+(?=Z$)", r"\1", value.replace("+00:00", "Z")))
 
 
+def stamp_ms(value):
+    dt = time_value(value)
+    if dt is None:
+        return None
+    return int(dt.replace(microsecond=0).timestamp()) * 1000 + (dt.microsecond // 1000)
+
+
 def count(value):
     return value if type(value) is int and 0 <= value < 2**53 else None
 
@@ -166,8 +173,9 @@ def invocation_intervals(invocations, agents):
         task_id = match(inv.get("task_id"), UUID)
         run = inv.get("run")
         start, end = timestamp(inv.get("started_at")), timestamp(inv.get("finished_at"))
-        if peer in agents and task_id and run is not None and start and end and time_value(end) > time_value(start):
-            intervals[(peer, task_id, str(run))] = (start, end)
+        if peer in agents and task_id and run is not None and start:
+            valid_end = end if end and stamp_ms(end) > stamp_ms(start) else None
+            intervals[(peer, task_id, str(run))] = (start, valid_end)
     return intervals
 
 
@@ -192,8 +200,44 @@ def coalesced_tps(samples):
     return (total_out / elapsed if elapsed > 0 else None), len(timed)
 
 
+def _assign_invocation_spans(items, inv_start, inv_end):
+    """Assign non-overlapping millisecond-strict spans to responses sharing an invocation."""
+    inv_start_ms = stamp_ms(inv_start)
+    if inv_start_ms is None:
+        return
+    inv_end_ms = stamp_ms(inv_end) if inv_end else None
+    timed = []
+    untimed = []
+    for sample, rec_utc, output, response_id in items:
+        rec_ms = stamp_ms(rec_utc) if rec_utc else None
+        if rec_utc and rec_ms is not None and rec_ms > inv_start_ms:
+            timed.append((rec_ms, response_id, sample, rec_utc, output))
+        else:
+            untimed.append((sample, output))
+    if timed:
+        timed.sort(key=lambda row: (row[0], row[1]))
+        prev_start, prev_end, prev_end_ms = inv_start, inv_start, inv_start_ms
+        last_timed_sample = None
+        for end_ms, _, sample, rec_utc, output in timed:
+            if end_ms > prev_end_ms:
+                span_start = prev_end
+                prev_start = span_start
+                prev_end = rec_utc
+                prev_end_ms = end_ms
+            else:
+                span_start = prev_start
+            sample.update(start=span_start, at=rec_utc, output_tokens=output)
+            last_timed_sample = sample
+        if inv_end and inv_end_ms is not None and inv_end_ms > prev_end_ms and last_timed_sample is not None:
+            last_timed_sample["at"] = inv_end
+    if inv_end and inv_end_ms is not None and inv_end_ms > inv_start_ms:
+        for sample, output in untimed:
+            sample.update(start=inv_start, at=inv_end, output_tokens=output)
+
+
 def response_usage(requests, agents, rates=None, inv_intervals=None, group_ids=None, task_groups=None):
     samples = {}
+    pending = {}
     inv_intervals = inv_intervals or {}
     task_groups = task_groups or {}
     for req in map(object_fields, requests):
@@ -203,29 +247,34 @@ def response_usage(requests, agents, rates=None, inv_intervals=None, group_ids=N
                 or req.get("association_state") != "unique_invocation_interval"):
             continue
         start, end = timestamp(req.get("started_utc")), timestamp(req.get("ended_utc"))
+        rec_utc = timestamp(req.get("recorded_utc"))
         output = count(req.get("output_tokens"))
-        at = end or timestamp(req.get("recorded_utc"))
         task_id = match(req.get("a2a_task_id") or req.get("task_id"), UUID)
-        if (not start or not end) and output is not None:
-            run = req.get("invocation_run")
-            matched = inv_intervals.get((peer, task_id, str(run))) if task_id and run is not None else None
-            if matched:
-                start, end = matched
-                at = end
+        run = req.get("invocation_run")
+        inv_key = (peer, task_id, str(run)) if task_id and run is not None else None
+        inv_matched = inv_intervals.get(inv_key) if inv_key else None
+        explicit_timed = bool(start and end and output is not None and stamp_ms(end) > stamp_ms(start))
+        at = end if explicit_timed else (rec_utc or (inv_matched[1] if inv_matched else None))
         if not at:
             continue
         sample = {"peer": peer, "at": at}
         gid = (choice(req.get("group_id"), group_ids) if group_ids is not None else match(req.get("group_id"), GROUP_ID)) or (task_groups.get(task_id) if task_id else None)
         if gid:
             sample["group_id"] = gid
-        if start and end and output is not None and time_value(end) > time_value(start):
+        if explicit_timed:
             sample.update(start=start, output_tokens=output)
         usd = metric(req.get("estimate_usd"))
         if usd is None:
             usd = fallback_usd(req, rates)
         if usd is not None:
             sample["usd"] = usd
-        samples.setdefault(response_id, sample)
+        if response_id not in samples:
+            samples[response_id] = sample
+            if not explicit_timed and output is not None and inv_matched is not None:
+                pending.setdefault(inv_key, []).append((sample, rec_utc, output, response_id))
+    for inv_key, items in pending.items():
+        inv_start, inv_end = inv_intervals[inv_key]
+        _assign_invocation_spans(items, inv_start, inv_end)
     return list(samples.values())
 
 
