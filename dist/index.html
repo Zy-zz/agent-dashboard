@@ -290,47 +290,104 @@ button { cursor: pointer; }
 
 /* ================= STAGE GATE PIPELINE RAIL ================= */
 .stage-rail {
-  height: 38px;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px;
+  flex-direction: column;
   background: var(--bg-void);
   border-bottom: 1px solid var(--border-faint);
   overflow: hidden;
   transition: border-color 160ms;
 }
 .stage-rail.zone-active { border-bottom-color: rgba(56, 189, 248, 0.36); }
-.rail-meta {
+.stage-rail-row {
+  height: 28px;
   display: flex;
   align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  cursor: pointer;
+  transition: background 150ms var(--ease-out), opacity 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+.stage-rail-row + .stage-rail-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.stage-rail-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.stage-rail-row.focused {
+  background: rgba(56, 189, 248, 0.075);
+  box-shadow: inset 2px 0 0 #38bdf8;
+}
+.stage-rail-row.focused:hover {
+  background: rgba(56, 189, 248, 0.11);
+}
+.stage-rail-row.unfocused {
+  opacity: 0.42;
+}
+.stage-rail-row.unfocused:hover {
+  opacity: 0.88;
+}
+.rail-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 7px;
+  width: 162px;
+  height: 21px;
   flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: rgba(56, 189, 248, 0.08);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  padding: 0 8px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-faint);
   white-space: nowrap;
   cursor: pointer;
   transition: all 140ms;
 }
-.rail-meta:hover {
-  background: rgba(56, 189, 248, 0.16);
-  border-color: rgba(56, 189, 248, 0.5);
+.stage-rail-row:hover .rail-meta {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border-subtle);
 }
+.stage-rail-row.focused .rail-meta {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.12);
+}
+.rail-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rail-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ok-muted);
+}
+.rail-dot.warn { background: var(--danger); }
+.rail-dot.stale { background: var(--warn); }
 .rail-cluster-name {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stage-rail-row.focused .rail-cluster-name {
+  color: #f0f9ff;
   font-weight: 600;
-  color: #e2f1ff;
 }
 .rail-progress {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.stage-rail-row.focused .rail-progress {
   color: var(--accent);
 }
-.rail-swap { font-size: 10px; color: var(--text-muted); }
 .rail-track {
   display: flex;
   align-items: center;
@@ -342,7 +399,7 @@ button { cursor: pointer; }
 .rail-track::-webkit-scrollbar { display: none; }
 
 .stage-connector {
-  width: 10px;
+  width: 8px;
   height: 1px;
   background: var(--border-faint);
   flex-shrink: 0;
@@ -353,14 +410,14 @@ button { cursor: pointer; }
 .stage-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 23px;
-  padding: 0 7px;
+  gap: 4px;
+  height: 21px;
+  padding: 0 6px;
   border-radius: 5px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 10.5px;
   white-space: nowrap;
   flex-shrink: 0;
   transition: all 140ms var(--ease-out);
@@ -370,15 +427,15 @@ button { cursor: pointer; }
   border-color: var(--border-subtle);
   color: var(--text-primary);
 }
-.stage-pill .st-id { font-family: var(--font-mono); font-weight: 500; font-size: 11px; }
-.stage-pill .st-name { display: none; font-size: 11px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.stage-pill .st-id { font-family: var(--font-mono); font-weight: 500; font-size: 10.5px; }
+.stage-pill .st-name { display: none; font-size: 10.5px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .stage-pill.passed { color: var(--text-secondary); }
 .stage-pill.passed .st-check { color: var(--ok-muted); font-size: 10px; }
 .stage-pill.active {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--text-primary);
-  padding: 0 9px;
+  padding: 0 8px;
 }
 .stage-pill.active .st-name,
 .stage-pill.repair .st-name,
@@ -388,7 +445,7 @@ button { cursor: pointer; }
   background: var(--danger-soft);
   border-color: var(--danger-border);
   color: #fecaca;
-  padding: 0 9px;
+  padding: 0 8px;
 }
 .stage-pill.repair .st-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--danger); }
 .stage-pill.authorized { color: var(--text-muted); border-color: var(--border-faint); }
@@ -397,7 +454,7 @@ button { cursor: pointer; }
   background: var(--bg-elevated);
   border-color: var(--border-strong);
   color: var(--text-primary);
-  padding: 0 9px;
+  padding: 0 8px;
 }
 
 /* ================= MAIN SPLIT BODY ================= */
@@ -1253,14 +1310,7 @@ button { cursor: pointer; }
     </div>
   </header>
 
-  <nav class="stage-rail" id="stage-rail" aria-label="阶段进度">
-    <button class="rail-meta" id="rail-switch" type="button" title="点击快速切换焦点机器">
-      <span class="rail-cluster-name" id="rail-label">—</span>
-      <span class="rail-progress" id="rail-progress">0/0</span>
-      <span class="rail-swap" aria-hidden="true">⇄</span>
-    </button>
-    <div class="rail-track" id="stage-rail-track"></div>
-  </nav>
+  <nav class="stage-rail" id="stage-rail" aria-label="所有机器总进度"></nav>
 
   <main class="workspace-body">
     <div class="stage-column">
@@ -2957,7 +3007,7 @@ function getMachines() {
 function ensureSelection(machines) {
   if (!machines.length) return;
   if (!ui.dockMachine || (ui.dockMachine !== 'all' && !machines.some(m => m.key === ui.dockMachine))) {
-    ui.dockMachine = machines[0].key;
+    ui.dockMachine = machines.length > 1 ? 'all' : machines[0].key;
   }
   if (ui.scope !== 'all' && !machines.some(m => m.key === ui.scope)) {
     ui.scope = 'all';
@@ -2970,10 +3020,14 @@ function ensureSelection(machines) {
   }
 }
 
-function activeFocusKey(machines) {
+function focusedMachineKey(machines) {
   if (ui.scope !== 'all') return ui.scope;
   if (ui.dockMachine && ui.dockMachine !== 'all' && machines.some(m => m.key === ui.dockMachine)) return ui.dockMachine;
-  return machines[0]?.key || null;
+  return null;
+}
+
+function activeFocusKey(machines) {
+  return focusedMachineKey(machines) || machines[0]?.key || null;
 }
 
 /* ================= TOPBAR & STAGE RAIL ================= */
@@ -3021,20 +3075,31 @@ function renderTopbar(machines) {
 }
 
 function renderStageRail(machines) {
-  const m = machines.find(x => x.key === activeFocusKey(machines)) || machines[0];
-  if (!m) return;
-  $('#rail-label').textContent = m.label;
-  $('#rail-progress').textContent = `${m.acceptedStages}/${m.totalStages}`;
-  $('#stage-rail-track').innerHTML = m.stages.map((st, idx) => {
-    const key = `${m.key}:${st.id}`;
-    const sel = ui.selectedType === 'stage' && ui.selectedId === key;
-    const prevDone = idx > 0 && m.stages[idx - 1].uiStatus === 'passed';
-    const conn = idx > 0 ? `<span class="stage-connector ${prevDone ? (st.uiStatus === 'active' ? 'active' : 'done') : ''}"></span>` : '';
-    const icon = st.uiStatus === 'passed' ? '<span class="st-check">✓</span>'
-      : (st.uiStatus === 'active' || st.uiStatus === 'repair' ? '<span class="st-dot"></span>' : '');
-    return `${conn}<button class="stage-pill ${st.uiStatus} ${sel ? 'selected' : ''}" type="button" data-stage="${h(key)}" title="${h(st.id + ' ' + st.name + ' · ' + gateZh(st.status))}">
-      ${icon}<span class="st-id">${h(st.id)}</span><span class="st-name">${h(st.name)}</span>
-    </button>`;
+  const focusKey = focusedMachineKey(machines);
+  const multi = machines.length > 1;
+  $('#stage-rail').innerHTML = machines.map(m => {
+    const isFocused = multi && focusKey === m.key;
+    const isUnfocused = multi && focusKey !== null && focusKey !== m.key;
+    const dotCls = m.alerts ? 'warn' : m.health === 'stale' ? 'stale' : '';
+    const trackHtml = m.stages.length ? m.stages.map((st, idx) => {
+      const key = `${m.key}:${st.id}`;
+      const sel = ui.selectedType === 'stage' && ui.selectedId === key;
+      const prevDone = idx > 0 && m.stages[idx - 1].uiStatus === 'passed';
+      const conn = idx > 0 ? `<span class="stage-connector ${prevDone ? (st.uiStatus === 'active' ? 'active' : 'done') : ''}"></span>` : '';
+      const icon = st.uiStatus === 'passed' ? '<span class="st-check">✓</span>'
+        : (st.uiStatus === 'active' || st.uiStatus === 'repair' ? '<span class="st-dot"></span>' : '');
+      return `${conn}<button class="stage-pill ${st.uiStatus} ${sel ? 'selected' : ''}" type="button" data-stage="${h(key)}" title="${h(m.shortLabel + ' · ' + st.id + ' ' + st.name + ' · ' + gateZh(st.status))}">
+        ${icon}<span class="st-id">${h(st.id)}</span><span class="st-name">${h(st.name)}</span>
+      </button>`;
+    }).join('') : `<span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-dim)">${h(m.os)}</span>`;
+    const title = isFocused ? `点击取消聚焦 ${m.host}` : `点击聚焦 ${m.host}`;
+    return `<div class="stage-rail-row ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-rail-machine="${h(m.key)}" title="${h(title)}">
+      <button class="rail-meta" type="button" data-rail-machine="${h(m.key)}" title="${h(title)}">
+        <span class="rail-meta-left"><span class="rail-dot ${dotCls}"></span><span class="rail-cluster-name">${h(m.label)}</span></span>
+        <span class="rail-progress">${m.acceptedStages}/${m.totalStages}</span>
+      </button>
+      <div class="rail-track">${trackHtml}</div>
+    </div>`;
   }).join('');
 }
 
@@ -3161,13 +3226,17 @@ function renderTopology(machines) {
 
   const {clusters, nodes, edges} = computeTopology(machines);
   const multi = ui.scope === 'all' && machines.length > 1;
+  const focusKey = focusedMachineKey(machines);
 
   $('#clusters-layer').innerHTML = clusters.map(cl => {
     const m = cl.machine;
-    const isFocused = multi && ui.dockMachine === m.key;
-    const isUnfocused = multi && ui.dockMachine !== 'all' && ui.dockMachine !== m.key;
+    const isFocused = multi && focusKey === m.key;
+    const isUnfocused = multi && focusKey !== null && focusKey !== m.key;
+    const hdrTitle = isFocused
+      ? `点击取消聚焦 ${m.host} · 双击放大单机视图`
+      : `点击聚焦 ${m.host}（同步遥测、阶段与检查器） · 双击放大单机视图`;
     return `<div class="cluster-frame ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-cluster-frame="${h(m.key)}" style="left:${cl.x}px;top:${cl.y}px;width:${cl.w}px;height:${cl.h}px">
-      <div class="cluster-header" data-focus-cluster="${h(m.key)}" title="点击聚焦 ${h(m.host)}（同步遥测、阶段与检查器） · 双击放大单机视图">
+      <div class="cluster-header" data-focus-cluster="${h(m.key)}" title="${h(hdrTitle)}">
         <div class="cluster-id-block">
           <div class="cluster-titles">
             <div class="cluster-top-row">
@@ -3507,13 +3576,14 @@ function renderInspector(machines) {
     const m = machines.find(x => x.key === ui.selectedId) || machines[0];
     if (!m) return;
     const running = m.roles.filter(r => r.state === 'running').length;
+    const isClusterFocused = focusedMachineKey(machines) === m.key;
     el.innerHTML = `
       <div class="insp-header">
         <div>
           <div class="insp-breadcrumb"><span>${h(m.host)}</span><span>/</span><span>机器总览</span></div>
           <div class="insp-title-row">
             <span class="insp-title">${h(m.name)}</span>
-            <span class="focus-pill"><span class="fdot"></span>当前焦点</span>
+            ${isClusterFocused ? '<span class="focus-pill"><span class="fdot"></span>当前焦点</span>' : ''}
           </div>
         </div>
         <button class="insp-close" type="button" id="close-insp" aria-label="关闭检查器">✕</button>
@@ -3782,8 +3852,22 @@ function syncInspectorToMachine(machines, key, preferOverview = false) {
   }
 }
 
-function focusMachine(key, {syncScope = false, preferOverview = false, zone = 'canvas', shouldFit = false} = {}) {
+function clearFocus({zone = 'canvas', shouldFit = false} = {}) {
   const machines = getMachines();
+  const wasSingle = ui.scope !== 'all';
+  ui.scope = 'all';
+  ui.dockMachine = machines.length > 1 ? 'all' : (machines[0]?.key || null);
+  ui.dockPeer = 'all';
+  ui.activeZone = zone;
+  renderAll(shouldFit || wasSingle);
+}
+
+function focusMachine(key, {syncScope = false, preferOverview = false, zone = 'canvas', shouldFit = false, toggle = false} = {}) {
+  const machines = getMachines();
+  if (toggle && key !== 'all' && machines.length > 1 && focusedMachineKey(machines) === key) {
+    clearFocus({zone, shouldFit});
+    return;
+  }
   ui.activeZone = zone;
   ui.dockMachine = key;
   ui.dockPeer = 'all';
@@ -3832,23 +3916,32 @@ document.addEventListener('dblclick', e => {
   const hdr = e.target.closest('[data-focus-cluster]');
   if (!hdr) return;
   const key = hdr.dataset.focusCluster;
-  const nextScope = ui.scope === key ? 'all' : key;
-  ui.scope = nextScope;
-  focusMachine(key, {syncScope: false, preferOverview: false, zone: 'canvas', shouldFit: true});
-  showToast(nextScope === 'all' ? '已返回全部集群' : `已进入单机聚焦视图`);
+  if (ui.scope === key) {
+    clearFocus({zone: 'canvas', shouldFit: true});
+    showToast('已返回全部集群');
+  } else {
+    focusMachine(key, {syncScope: true, preferOverview: false, zone: 'canvas', shouldFit: true});
+    showToast('已进入单机聚焦视图');
+  }
 });
 
 document.addEventListener('click', e => {
   const scopeBtn = e.target.closest('[data-scope]');
-  if (scopeBtn) { focusMachine(scopeBtn.dataset.scope, {syncScope: true, zone: 'canvas', shouldFit: true}); return; }
+  if (scopeBtn) {
+    const key = scopeBtn.dataset.scope;
+    if (key === 'all' || (ui.scope === key && getMachines().length > 1)) {
+      clearFocus({zone: 'canvas', shouldFit: true});
+    } else {
+      focusMachine(key, {syncScope: true, zone: 'canvas', shouldFit: true});
+    }
+    return;
+  }
 
   const enterScope = e.target.closest('[data-enter-scope]');
   if (enterScope) {
     const key = enterScope.dataset.enterScope;
-    ui.scope = ui.scope === key ? 'all' : key;
-    ui.dockMachine = key;
-    ui.activeZone = 'canvas';
-    renderAll(true);
+    if (ui.scope === key) clearFocus({zone: 'canvas', shouldFit: true});
+    else { ui.scope = key; ui.dockMachine = key; ui.activeZone = 'canvas'; renderAll(true); }
     return;
   }
 
@@ -3856,23 +3949,34 @@ document.addEventListener('click', e => {
   if (jumpDag) { ui.dockMachine = jumpDag.dataset.jumpDag; ui.view = 'dag'; ui.activeZone = 'canvas'; renderAll(); return; }
 
   const hdr = e.target.closest('[data-focus-cluster]');
-  if (hdr) { ui.inspectorOpen = true; focusMachine(hdr.dataset.focusCluster, {preferOverview: true, zone: 'canvas'}); return; }
+  if (hdr) { ui.inspectorOpen = true; focusMachine(hdr.dataset.focusCluster, {preferOverview: true, zone: 'canvas', toggle: true}); return; }
 
   const dockMac = e.target.closest('[data-dock-machine]');
   if (dockMac) {
     const key = dockMac.dataset.dockMachine;
-    const syncScope = ui.scope !== 'all' && key !== 'all' && ui.scope !== key;
-    focusMachine(key, {syncScope, zone: 'dock', shouldFit: syncScope});
+    if (key === 'all') { clearFocus({zone: 'dock'}); return; }
+    const syncScope = ui.scope !== 'all' && ui.scope !== key;
+    focusMachine(key, {syncScope, zone: 'dock', shouldFit: syncScope, toggle: true});
     return;
   }
 
-  if (e.target.closest('#rail-switch')) {
-    const machines = getMachines();
-    if (machines.length > 1) {
-      const idx = machines.findIndex(m => m.key === activeFocusKey(machines));
-      const next = machines[(idx + 1) % machines.length].key;
-      focusMachine(next, {syncScope: ui.scope !== 'all', zone: 'rail', shouldFit: ui.scope !== 'all'});
-    }
+  const stageEl = e.target.closest('[data-stage]');
+  if (stageEl) {
+    ui.selectedType = 'stage';
+    ui.selectedId = stageEl.dataset.stage;
+    ui.dockMachine = stageEl.dataset.stage.split(':')[0];
+    ui.activeZone = e.target.closest('#stage-rail') ? 'rail' : 'canvas';
+    ui.inspectorOpen = true;
+    renderAll();
+    return;
+  }
+
+  const railMac = e.target.closest('[data-rail-machine]');
+  if (railMac) {
+    const key = railMac.dataset.railMachine;
+    const syncScope = ui.scope !== 'all' && ui.scope !== key;
+    ui.inspectorOpen = true;
+    focusMachine(key, {syncScope, preferOverview: true, zone: 'rail', shouldFit: syncScope, toggle: true});
     return;
   }
 
@@ -3906,17 +4010,6 @@ document.addEventListener('click', e => {
 
   const rangeBtn = e.target.closest('[data-range]');
   if (rangeBtn) { ui.dockRange = rangeBtn.dataset.range; ui.activeZone = 'dock'; renderTelemetryDock(getMachines()); return; }
-
-  const stageEl = e.target.closest('[data-stage]');
-  if (stageEl) {
-    ui.selectedType = 'stage';
-    ui.selectedId = stageEl.dataset.stage;
-    ui.dockMachine = stageEl.dataset.stage.split(':')[0];
-    ui.activeZone = e.target.closest('#stage-rail') ? 'rail' : 'canvas';
-    ui.inspectorOpen = true;
-    renderAll();
-    return;
-  }
 
   const edgeEl = e.target.closest('[data-edge]');
   if (edgeEl) {
@@ -4071,7 +4164,10 @@ $('#cmd-input').addEventListener('input', e => renderCmdResults(e.target.value))
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#cmd-modal').hidden ? openCmd() : closeCmd(); }
   else if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); openCmd(); }
-  else if (e.key === 'Escape') { closeCmd(); $('#tech-modal').hidden = true; }
+  else if (e.key === 'Escape') {
+    if (!$('#cmd-modal').hidden || !$('#tech-modal').hidden) { closeCmd(); $('#tech-modal').hidden = true; }
+    else if (focusedMachineKey(getMachines())) { clearFocus({zone: 'canvas'}); }
+  }
   else if (e.key.toLowerCase() === 'f' && document.activeElement.tagName !== 'INPUT') fitCanvas();
 });
 /* Floating Telemetry Window Drag */

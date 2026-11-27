@@ -309,7 +309,7 @@ function getMachines() {
 function ensureSelection(machines) {
   if (!machines.length) return;
   if (!ui.dockMachine || (ui.dockMachine !== 'all' && !machines.some(m => m.key === ui.dockMachine))) {
-    ui.dockMachine = machines[0].key;
+    ui.dockMachine = machines.length > 1 ? 'all' : machines[0].key;
   }
   if (ui.scope !== 'all' && !machines.some(m => m.key === ui.scope)) {
     ui.scope = 'all';
@@ -322,10 +322,14 @@ function ensureSelection(machines) {
   }
 }
 
-function activeFocusKey(machines) {
+function focusedMachineKey(machines) {
   if (ui.scope !== 'all') return ui.scope;
   if (ui.dockMachine && ui.dockMachine !== 'all' && machines.some(m => m.key === ui.dockMachine)) return ui.dockMachine;
-  return machines[0]?.key || null;
+  return null;
+}
+
+function activeFocusKey(machines) {
+  return focusedMachineKey(machines) || machines[0]?.key || null;
 }
 
 /* ================= TOPBAR & STAGE RAIL ================= */
@@ -373,20 +377,31 @@ function renderTopbar(machines) {
 }
 
 function renderStageRail(machines) {
-  const m = machines.find(x => x.key === activeFocusKey(machines)) || machines[0];
-  if (!m) return;
-  $('#rail-label').textContent = m.label;
-  $('#rail-progress').textContent = `${m.acceptedStages}/${m.totalStages}`;
-  $('#stage-rail-track').innerHTML = m.stages.map((st, idx) => {
-    const key = `${m.key}:${st.id}`;
-    const sel = ui.selectedType === 'stage' && ui.selectedId === key;
-    const prevDone = idx > 0 && m.stages[idx - 1].uiStatus === 'passed';
-    const conn = idx > 0 ? `<span class="stage-connector ${prevDone ? (st.uiStatus === 'active' ? 'active' : 'done') : ''}"></span>` : '';
-    const icon = st.uiStatus === 'passed' ? '<span class="st-check">✓</span>'
-      : (st.uiStatus === 'active' || st.uiStatus === 'repair' ? '<span class="st-dot"></span>' : '');
-    return `${conn}<button class="stage-pill ${st.uiStatus} ${sel ? 'selected' : ''}" type="button" data-stage="${h(key)}" title="${h(st.id + ' ' + st.name + ' · ' + gateZh(st.status))}">
-      ${icon}<span class="st-id">${h(st.id)}</span><span class="st-name">${h(st.name)}</span>
-    </button>`;
+  const focusKey = focusedMachineKey(machines);
+  const multi = machines.length > 1;
+  $('#stage-rail').innerHTML = machines.map(m => {
+    const isFocused = multi && focusKey === m.key;
+    const isUnfocused = multi && focusKey !== null && focusKey !== m.key;
+    const dotCls = m.alerts ? 'warn' : m.health === 'stale' ? 'stale' : '';
+    const trackHtml = m.stages.length ? m.stages.map((st, idx) => {
+      const key = `${m.key}:${st.id}`;
+      const sel = ui.selectedType === 'stage' && ui.selectedId === key;
+      const prevDone = idx > 0 && m.stages[idx - 1].uiStatus === 'passed';
+      const conn = idx > 0 ? `<span class="stage-connector ${prevDone ? (st.uiStatus === 'active' ? 'active' : 'done') : ''}"></span>` : '';
+      const icon = st.uiStatus === 'passed' ? '<span class="st-check">✓</span>'
+        : (st.uiStatus === 'active' || st.uiStatus === 'repair' ? '<span class="st-dot"></span>' : '');
+      return `${conn}<button class="stage-pill ${st.uiStatus} ${sel ? 'selected' : ''}" type="button" data-stage="${h(key)}" title="${h(m.shortLabel + ' · ' + st.id + ' ' + st.name + ' · ' + gateZh(st.status))}">
+        ${icon}<span class="st-id">${h(st.id)}</span><span class="st-name">${h(st.name)}</span>
+      </button>`;
+    }).join('') : `<span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-dim)">${h(m.os)}</span>`;
+    const title = isFocused ? `点击取消聚焦 ${m.host}` : `点击聚焦 ${m.host}`;
+    return `<div class="stage-rail-row ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-rail-machine="${h(m.key)}" title="${h(title)}">
+      <button class="rail-meta" type="button" data-rail-machine="${h(m.key)}" title="${h(title)}">
+        <span class="rail-meta-left"><span class="rail-dot ${dotCls}"></span><span class="rail-cluster-name">${h(m.label)}</span></span>
+        <span class="rail-progress">${m.acceptedStages}/${m.totalStages}</span>
+      </button>
+      <div class="rail-track">${trackHtml}</div>
+    </div>`;
   }).join('');
 }
 
@@ -513,13 +528,17 @@ function renderTopology(machines) {
 
   const {clusters, nodes, edges} = computeTopology(machines);
   const multi = ui.scope === 'all' && machines.length > 1;
+  const focusKey = focusedMachineKey(machines);
 
   $('#clusters-layer').innerHTML = clusters.map(cl => {
     const m = cl.machine;
-    const isFocused = multi && ui.dockMachine === m.key;
-    const isUnfocused = multi && ui.dockMachine !== 'all' && ui.dockMachine !== m.key;
+    const isFocused = multi && focusKey === m.key;
+    const isUnfocused = multi && focusKey !== null && focusKey !== m.key;
+    const hdrTitle = isFocused
+      ? `点击取消聚焦 ${m.host} · 双击放大单机视图`
+      : `点击聚焦 ${m.host}（同步遥测、阶段与检查器） · 双击放大单机视图`;
     return `<div class="cluster-frame ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-cluster-frame="${h(m.key)}" style="left:${cl.x}px;top:${cl.y}px;width:${cl.w}px;height:${cl.h}px">
-      <div class="cluster-header" data-focus-cluster="${h(m.key)}" title="点击聚焦 ${h(m.host)}（同步遥测、阶段与检查器） · 双击放大单机视图">
+      <div class="cluster-header" data-focus-cluster="${h(m.key)}" title="${h(hdrTitle)}">
         <div class="cluster-id-block">
           <div class="cluster-titles">
             <div class="cluster-top-row">
@@ -859,13 +878,14 @@ function renderInspector(machines) {
     const m = machines.find(x => x.key === ui.selectedId) || machines[0];
     if (!m) return;
     const running = m.roles.filter(r => r.state === 'running').length;
+    const isClusterFocused = focusedMachineKey(machines) === m.key;
     el.innerHTML = `
       <div class="insp-header">
         <div>
           <div class="insp-breadcrumb"><span>${h(m.host)}</span><span>/</span><span>机器总览</span></div>
           <div class="insp-title-row">
             <span class="insp-title">${h(m.name)}</span>
-            <span class="focus-pill"><span class="fdot"></span>当前焦点</span>
+            ${isClusterFocused ? '<span class="focus-pill"><span class="fdot"></span>当前焦点</span>' : ''}
           </div>
         </div>
         <button class="insp-close" type="button" id="close-insp" aria-label="关闭检查器">✕</button>
@@ -1134,8 +1154,22 @@ function syncInspectorToMachine(machines, key, preferOverview = false) {
   }
 }
 
-function focusMachine(key, {syncScope = false, preferOverview = false, zone = 'canvas', shouldFit = false} = {}) {
+function clearFocus({zone = 'canvas', shouldFit = false} = {}) {
   const machines = getMachines();
+  const wasSingle = ui.scope !== 'all';
+  ui.scope = 'all';
+  ui.dockMachine = machines.length > 1 ? 'all' : (machines[0]?.key || null);
+  ui.dockPeer = 'all';
+  ui.activeZone = zone;
+  renderAll(shouldFit || wasSingle);
+}
+
+function focusMachine(key, {syncScope = false, preferOverview = false, zone = 'canvas', shouldFit = false, toggle = false} = {}) {
+  const machines = getMachines();
+  if (toggle && key !== 'all' && machines.length > 1 && focusedMachineKey(machines) === key) {
+    clearFocus({zone, shouldFit});
+    return;
+  }
   ui.activeZone = zone;
   ui.dockMachine = key;
   ui.dockPeer = 'all';
@@ -1184,23 +1218,32 @@ document.addEventListener('dblclick', e => {
   const hdr = e.target.closest('[data-focus-cluster]');
   if (!hdr) return;
   const key = hdr.dataset.focusCluster;
-  const nextScope = ui.scope === key ? 'all' : key;
-  ui.scope = nextScope;
-  focusMachine(key, {syncScope: false, preferOverview: false, zone: 'canvas', shouldFit: true});
-  showToast(nextScope === 'all' ? '已返回全部集群' : `已进入单机聚焦视图`);
+  if (ui.scope === key) {
+    clearFocus({zone: 'canvas', shouldFit: true});
+    showToast('已返回全部集群');
+  } else {
+    focusMachine(key, {syncScope: true, preferOverview: false, zone: 'canvas', shouldFit: true});
+    showToast('已进入单机聚焦视图');
+  }
 });
 
 document.addEventListener('click', e => {
   const scopeBtn = e.target.closest('[data-scope]');
-  if (scopeBtn) { focusMachine(scopeBtn.dataset.scope, {syncScope: true, zone: 'canvas', shouldFit: true}); return; }
+  if (scopeBtn) {
+    const key = scopeBtn.dataset.scope;
+    if (key === 'all' || (ui.scope === key && getMachines().length > 1)) {
+      clearFocus({zone: 'canvas', shouldFit: true});
+    } else {
+      focusMachine(key, {syncScope: true, zone: 'canvas', shouldFit: true});
+    }
+    return;
+  }
 
   const enterScope = e.target.closest('[data-enter-scope]');
   if (enterScope) {
     const key = enterScope.dataset.enterScope;
-    ui.scope = ui.scope === key ? 'all' : key;
-    ui.dockMachine = key;
-    ui.activeZone = 'canvas';
-    renderAll(true);
+    if (ui.scope === key) clearFocus({zone: 'canvas', shouldFit: true});
+    else { ui.scope = key; ui.dockMachine = key; ui.activeZone = 'canvas'; renderAll(true); }
     return;
   }
 
@@ -1208,23 +1251,34 @@ document.addEventListener('click', e => {
   if (jumpDag) { ui.dockMachine = jumpDag.dataset.jumpDag; ui.view = 'dag'; ui.activeZone = 'canvas'; renderAll(); return; }
 
   const hdr = e.target.closest('[data-focus-cluster]');
-  if (hdr) { ui.inspectorOpen = true; focusMachine(hdr.dataset.focusCluster, {preferOverview: true, zone: 'canvas'}); return; }
+  if (hdr) { ui.inspectorOpen = true; focusMachine(hdr.dataset.focusCluster, {preferOverview: true, zone: 'canvas', toggle: true}); return; }
 
   const dockMac = e.target.closest('[data-dock-machine]');
   if (dockMac) {
     const key = dockMac.dataset.dockMachine;
-    const syncScope = ui.scope !== 'all' && key !== 'all' && ui.scope !== key;
-    focusMachine(key, {syncScope, zone: 'dock', shouldFit: syncScope});
+    if (key === 'all') { clearFocus({zone: 'dock'}); return; }
+    const syncScope = ui.scope !== 'all' && ui.scope !== key;
+    focusMachine(key, {syncScope, zone: 'dock', shouldFit: syncScope, toggle: true});
     return;
   }
 
-  if (e.target.closest('#rail-switch')) {
-    const machines = getMachines();
-    if (machines.length > 1) {
-      const idx = machines.findIndex(m => m.key === activeFocusKey(machines));
-      const next = machines[(idx + 1) % machines.length].key;
-      focusMachine(next, {syncScope: ui.scope !== 'all', zone: 'rail', shouldFit: ui.scope !== 'all'});
-    }
+  const stageEl = e.target.closest('[data-stage]');
+  if (stageEl) {
+    ui.selectedType = 'stage';
+    ui.selectedId = stageEl.dataset.stage;
+    ui.dockMachine = stageEl.dataset.stage.split(':')[0];
+    ui.activeZone = e.target.closest('#stage-rail') ? 'rail' : 'canvas';
+    ui.inspectorOpen = true;
+    renderAll();
+    return;
+  }
+
+  const railMac = e.target.closest('[data-rail-machine]');
+  if (railMac) {
+    const key = railMac.dataset.railMachine;
+    const syncScope = ui.scope !== 'all' && ui.scope !== key;
+    ui.inspectorOpen = true;
+    focusMachine(key, {syncScope, preferOverview: true, zone: 'rail', shouldFit: syncScope, toggle: true});
     return;
   }
 
@@ -1258,17 +1312,6 @@ document.addEventListener('click', e => {
 
   const rangeBtn = e.target.closest('[data-range]');
   if (rangeBtn) { ui.dockRange = rangeBtn.dataset.range; ui.activeZone = 'dock'; renderTelemetryDock(getMachines()); return; }
-
-  const stageEl = e.target.closest('[data-stage]');
-  if (stageEl) {
-    ui.selectedType = 'stage';
-    ui.selectedId = stageEl.dataset.stage;
-    ui.dockMachine = stageEl.dataset.stage.split(':')[0];
-    ui.activeZone = e.target.closest('#stage-rail') ? 'rail' : 'canvas';
-    ui.inspectorOpen = true;
-    renderAll();
-    return;
-  }
 
   const edgeEl = e.target.closest('[data-edge]');
   if (edgeEl) {
@@ -1423,7 +1466,10 @@ $('#cmd-input').addEventListener('input', e => renderCmdResults(e.target.value))
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#cmd-modal').hidden ? openCmd() : closeCmd(); }
   else if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); openCmd(); }
-  else if (e.key === 'Escape') { closeCmd(); $('#tech-modal').hidden = true; }
+  else if (e.key === 'Escape') {
+    if (!$('#cmd-modal').hidden || !$('#tech-modal').hidden) { closeCmd(); $('#tech-modal').hidden = true; }
+    else if (focusedMachineKey(getMachines())) { clearFocus({zone: 'canvas'}); }
+  }
   else if (e.key.toLowerCase() === 'f' && document.activeElement.tagName !== 'INPUT') fitCanvas();
 });
 /* Floating Telemetry Window Drag */

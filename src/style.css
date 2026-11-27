@@ -289,47 +289,104 @@ button { cursor: pointer; }
 
 /* ================= STAGE GATE PIPELINE RAIL ================= */
 .stage-rail {
-  height: 38px;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px;
+  flex-direction: column;
   background: var(--bg-void);
   border-bottom: 1px solid var(--border-faint);
   overflow: hidden;
   transition: border-color 160ms;
 }
 .stage-rail.zone-active { border-bottom-color: rgba(56, 189, 248, 0.36); }
-.rail-meta {
+.stage-rail-row {
+  height: 28px;
   display: flex;
   align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  cursor: pointer;
+  transition: background 150ms var(--ease-out), opacity 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+.stage-rail-row + .stage-rail-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+.stage-rail-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.stage-rail-row.focused {
+  background: rgba(56, 189, 248, 0.075);
+  box-shadow: inset 2px 0 0 #38bdf8;
+}
+.stage-rail-row.focused:hover {
+  background: rgba(56, 189, 248, 0.11);
+}
+.stage-rail-row.unfocused {
+  opacity: 0.42;
+}
+.stage-rail-row.unfocused:hover {
+  opacity: 0.88;
+}
+.rail-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 7px;
+  width: 162px;
+  height: 21px;
   flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: rgba(56, 189, 248, 0.08);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  padding: 0 8px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-faint);
   white-space: nowrap;
   cursor: pointer;
   transition: all 140ms;
 }
-.rail-meta:hover {
-  background: rgba(56, 189, 248, 0.16);
-  border-color: rgba(56, 189, 248, 0.5);
+.stage-rail-row:hover .rail-meta {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border-subtle);
 }
+.stage-rail-row.focused .rail-meta {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.12);
+}
+.rail-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rail-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ok-muted);
+}
+.rail-dot.warn { background: var(--danger); }
+.rail-dot.stale { background: var(--warn); }
 .rail-cluster-name {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stage-rail-row.focused .rail-cluster-name {
+  color: #f0f9ff;
   font-weight: 600;
-  color: #e2f1ff;
 }
 .rail-progress {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.stage-rail-row.focused .rail-progress {
   color: var(--accent);
 }
-.rail-swap { font-size: 10px; color: var(--text-muted); }
 .rail-track {
   display: flex;
   align-items: center;
@@ -341,7 +398,7 @@ button { cursor: pointer; }
 .rail-track::-webkit-scrollbar { display: none; }
 
 .stage-connector {
-  width: 10px;
+  width: 8px;
   height: 1px;
   background: var(--border-faint);
   flex-shrink: 0;
@@ -352,14 +409,14 @@ button { cursor: pointer; }
 .stage-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 23px;
-  padding: 0 7px;
+  gap: 4px;
+  height: 21px;
+  padding: 0 6px;
   border-radius: 5px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 10.5px;
   white-space: nowrap;
   flex-shrink: 0;
   transition: all 140ms var(--ease-out);
@@ -369,15 +426,15 @@ button { cursor: pointer; }
   border-color: var(--border-subtle);
   color: var(--text-primary);
 }
-.stage-pill .st-id { font-family: var(--font-mono); font-weight: 500; font-size: 11px; }
-.stage-pill .st-name { display: none; font-size: 11px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.stage-pill .st-id { font-family: var(--font-mono); font-weight: 500; font-size: 10.5px; }
+.stage-pill .st-name { display: none; font-size: 10.5px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .stage-pill.passed { color: var(--text-secondary); }
 .stage-pill.passed .st-check { color: var(--ok-muted); font-size: 10px; }
 .stage-pill.active {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--text-primary);
-  padding: 0 9px;
+  padding: 0 8px;
 }
 .stage-pill.active .st-name,
 .stage-pill.repair .st-name,
@@ -387,7 +444,7 @@ button { cursor: pointer; }
   background: var(--danger-soft);
   border-color: var(--danger-border);
   color: #fecaca;
-  padding: 0 9px;
+  padding: 0 8px;
 }
 .stage-pill.repair .st-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--danger); }
 .stage-pill.authorized { color: var(--text-muted); border-color: var(--border-faint); }
@@ -396,7 +453,7 @@ button { cursor: pointer; }
   background: var(--bg-elevated);
   border-color: var(--border-strong);
   color: var(--text-primary);
-  padding: 0 9px;
+  padding: 0 8px;
 }
 
 /* ================= MAIN SPLIT BODY ================= */
