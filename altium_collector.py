@@ -10,6 +10,7 @@ from runtime_collector import (
 
 SCHEMA = "altium-dashboard-runtime-v1"
 HOST = "zy-windows-01"
+STALE_SECONDS = 60
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 PHASE = r"P(?:[0-9]|1[0-7])"
 PHASE_STATES = {"verified", "accepted_bounded", "repair_in_progress", "awaiting_dependency",
@@ -181,7 +182,7 @@ def main():
     parser = collector_parser(__doc__)
     args = parser.parse_args()
     return run_collector(parser, args, lambda previous: observe(
-        lambda: project(fetch_snapshot(8765, "/api/dashboard", timeout=20)), previous, SCHEMA,
+        lambda: project(fetch_snapshot(8765, "/api/dashboard", timeout=65)), previous, SCHEMA, STALE_SECONDS,
     ))
 
 

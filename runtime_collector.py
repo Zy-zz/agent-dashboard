@@ -550,7 +550,7 @@ def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4):
         connection.close()
 
 
-def observe(load_snapshot, previous, schema=SCHEMA):
+def observe(load_snapshot, previous, schema=SCHEMA, stale_seconds=STALE_SECONDS):
     try:
         snapshot = load_snapshot()
     except OSError:
@@ -563,7 +563,7 @@ def observe(load_snapshot, previous, schema=SCHEMA):
         status, error = "live", None
         observed = datetime.fromisoformat(snapshot["at"].replace("Z", "+00:00"))
         age = (datetime.now(timezone.utc) - observed).total_seconds()
-        if age > STALE_SECONDS:
+        if age > stale_seconds:
             status, error = "stale", "source_stale"
         elif age < -STALE_SECONDS:
             status, error = "stale", "source_clock"

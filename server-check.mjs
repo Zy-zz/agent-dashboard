@@ -169,6 +169,12 @@ try{
     assert.equal(altium.status,200);
     assert.equal(altium.headers.get('cache-control'),'no-store');
     assert.deepEqual(await altium.json(),state);
+    const fortySeconds=new Date(Date.now()-40_000);
+    await utimes(altiumFile,fortySeconds,fortySeconds);
+    assert.equal((await (await fetch(endpoint)).json()).status,'live');
+    const sixtyFiveSeconds=new Date(Date.now()-65_000);
+    await utimes(altiumFile,sixtyFiveSeconds,sixtyFiveSeconds);
+    assert.equal((await (await fetch(endpoint)).json()).status,'stale');
     const vasp=await fetch(base+'api/runtime');
     assert.equal(vasp.status,503);
     assert.equal((await vasp.json()).error,'state_invalid');

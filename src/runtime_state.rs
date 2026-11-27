@@ -364,8 +364,9 @@ fn load(path: &Path, schema: &str) -> State {
         }
         Err(_) => return missing(schema, Health::Failed, Fault::StateInvalid),
     };
+    let max_age = if schema == ALTIUM_SCHEMA { Duration::from_secs(60) } else { STALE_AFTER };
     if matches!(state.status, Health::Live)
-        && modified.elapsed().is_ok_and(|elapsed| elapsed > STALE_AFTER)
+        && modified.elapsed().is_ok_and(|elapsed| elapsed > max_age)
     {
         state.status = Health::Stale;
         state.error = Some(Fault::CollectorStale);

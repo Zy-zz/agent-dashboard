@@ -85,6 +85,8 @@ const altium={...snapshot,machine:{id:'a2a:zy-windows-01',name:'zy-windows-01'},
   phases:[{id:'P9',name:'工作站界面',status:'repair_in_progress',depends:[]}],
   responses:[{peer:'worker-03',at,usd:0.25},{peer:'governor',at,usd:0.5},{peer:'governor',at:new Date(now+1000).toISOString()}]};
 assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now,altiumSchema).status,'live');
+assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now+40_000,altiumSchema).status,'live');
+assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now+60_001,altiumSchema).status,'stale');
 assert.equal(runtimeObservation({...state,snapshot:altium},null,now).status,'failed');
 const combined=runtimeFleet(snapshot,definition,altium);
 assert.equal(combined.machines.length,2);

@@ -305,9 +305,10 @@ export function runtimeObservation(state, previous = null, now = Date.now(), sch
   const observation = {status:state.status,error:state.error,checked_at:state.checked_at,snapshot:state.snapshot ?? previous};
   if (observation.status !== 'live') return observation;
   const age = now - Date.parse(observation.snapshot.at);
-  if (age > staleMs) return {...observation,status:'stale',error:'source_stale'};
+  const maxAge=schema===altiumSchema?60_000:staleMs;
+  if (age > maxAge) return {...observation,status:'stale',error:'source_stale'};
   if (age < -staleMs) return {...observation,status:'stale',error:'source_clock'};
-  if (stamp(observation.checked_at) && now - Date.parse(observation.checked_at) > staleMs) {
+  if (stamp(observation.checked_at) && now - Date.parse(observation.checked_at) > maxAge) {
     return {...observation,status:'stale',error:'collector_stale'};
   }
   return observation;
