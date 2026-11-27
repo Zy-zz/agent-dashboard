@@ -45,6 +45,26 @@ approved = project(with_review)
 assert approved["gates"]["M0"]["evidence"] == review["evidence"]
 assert approved["invocations"][0]["verified_effort"] == "high"
 
+# Finished monotonic invocations produce session_delta attribution and Flowline cost estimates.
+priced_source = deepcopy(with_review)
+priced_source["invocations"] = [
+    {"peer": "worker-01", "task_id": task_id, "started_at": "2026-11-27T04:00:00Z", "finished_at": "2026-11-27T04:00:10Z",
+     "requested_model": "gpt-6.2-sol", "requested_effort": "xhigh", "verified_model": "gpt-6.2-sol", "verified_effort": "xhigh",
+     "reference": f"runs/worker-01/{task_id}/1/invocation.json",
+     "usage": [{"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 200}]},
+    {"peer": "worker-01", "task_id": task_id, "started_at": "2026-11-27T04:00:20Z", "finished_at": "2026-11-27T04:00:30Z",
+     "requested_model": "gpt-6.2-sol", "requested_effort": "xhigh", "verified_model": "gpt-6.2-sol", "verified_effort": "xhigh",
+     "reference": f"runs/worker-01/{task_id}/2/invocation.json",
+     "usage": [{"input_tokens": 1800, "cached_input_tokens": 900, "output_tokens": 500}]},
+]
+priced_snap = project(priced_source, ({"gpt-6.2-sol": [0.002, 0.01, 0.0005]}, 1))
+assert priced_snap["invocations"][0]["attribution"]["basis"] == "new_session"
+assert priced_snap["invocations"][0]["attribution"]["elapsed_ms"] == 10000
+assert priced_snap["invocations"][1]["attribution"]["basis"] == "session_delta"
+assert priced_snap["invocations"][1]["attribution"]["tokens"] == {"input_tokens": 800, "cached_input_tokens": 500, "output_tokens": 300}
+assert abs(priced_snap["invocations"][1]["estimated_usd"] - (300 * 0.002 + 300 * 0.01 + 500 * 0.0005)) < 1e-9
+assert priced_snap["pricing"]["source"] == "flowline_local_plist"
+
 for patch in ({"run_id": "other"}, {"gates": {**source["gates"], "M1": review}},
               {"gates": {**source["gates"], "M0": {**review, "evidence": []}}}):
     try:

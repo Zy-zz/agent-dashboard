@@ -148,6 +148,21 @@ class CollectorCheck(unittest.TestCase):
         priced_fallback = altium.project(unpriced_source, ({"gpt-6.2-sol": [0.002, 0.01, 0.0005]}, 1))
         self.assertAlmostEqual(priced_fallback["responses"][0]["usd"], 600 * 0.002 + 200 * 0.01 + 400 * 0.0005)
         start = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
+        inv_timed_source = {
+            **source,
+            "a2a": {
+                **source["a2a"],
+                "invocations": [{"peer": "worker-03", "task_id": TASK, "run": "1", "started_at": start, "finished_at": at}],
+                "requests": [
+                    {**response, "response_id": "r1", "a2a_task_id": TASK, "invocation_run": "1", "output_tokens": 120},
+                    {**response, "response_id": "r2", "a2a_task_id": TASK, "invocation_run": "1", "output_tokens": 80},
+                ],
+            },
+        }
+        inv_proj = altium.project(inv_timed_source)
+        w3 = next(a for a in inv_proj["agents"] if a["id"] == "worker-03")
+        self.assertEqual(w3["timed_responses"], 2)
+        self.assertAlmostEqual(w3["tps"], 20.0, places=1)
         timed = altium.response_usage([{**response, "started_utc": start, "ended_utc": at}], {"worker-03": True})
         self.assertEqual(timed[0]["start"], start)
         self.assertEqual(timed[0]["output_tokens"], 8)

@@ -7,7 +7,7 @@ from pathlib import Path
 from runtime_collector import (
     MODEL, PEER, STATES, TYPES, UUID, InvalidSnapshot, choice, collector_parser,
     display_text, entries, fetch_snapshot, match, object_fields, observe,
-    read_flowline_prices, run_collector, utc_stamp,
+    read_flowline_prices, run_collector, time_value, utc_stamp,
 )
 
 SCHEMA = "altium-dashboard-runtime-v1"
@@ -124,8 +124,42 @@ def fallback_usd(req, rates):
     return estimate if math.isfinite(estimate) and estimate >= 0 else None
 
 
-def response_usage(requests, agents, rates=None):
+def invocation_intervals(invocations, agents):
+    intervals = {}
+    for inv in map(object_fields, invocations):
+        peer = match(inv.get("peer"), PEER)
+        task_id = match(inv.get("task_id"), UUID)
+        run = inv.get("run")
+        start, end = timestamp(inv.get("started_at")), timestamp(inv.get("finished_at"))
+        if peer in agents and task_id and run is not None and start and end and time_value(end) > time_value(start):
+            intervals[(peer, task_id, str(run))] = (start, end)
+    return intervals
+
+
+def coalesced_tps(samples):
+    timed = []
+    for sample in samples:
+        start, end, out = time_value(sample.get("start")), time_value(sample.get("at")), sample.get("output_tokens")
+        if start and end and end > start and type(out) is int and out >= 0:
+            timed.append((start.timestamp(), end.timestamp(), out))
+    if not timed:
+        return None, 0
+    timed.sort(key=lambda item: (item[1], item[0]))
+    intervals, elapsed, total_out = [], 0.0, 0
+    for start, end, out in timed:
+        while intervals and intervals[-1][1] >= start:
+            p_start, p_end = intervals.pop()
+            start = min(start, p_start)
+            elapsed -= p_end - p_start
+        intervals.append((start, end))
+        elapsed += end - start
+        total_out += out
+    return (total_out / elapsed if elapsed > 0 else None), len(timed)
+
+
+def response_usage(requests, agents, rates=None, inv_intervals=None):
     samples = {}
+    inv_intervals = inv_intervals or {}
     for req in map(object_fields, requests):
         peer = match(req.get("peer_id"), PEER)
         response_id = match(req.get("response_id"), r"[A-Za-z0-9_-]{1,128}")
@@ -135,10 +169,17 @@ def response_usage(requests, agents, rates=None):
         start, end = timestamp(req.get("started_utc")), timestamp(req.get("ended_utc"))
         output = count(req.get("output_tokens"))
         at = end or timestamp(req.get("recorded_utc"))
+        if (not start or not end) and output is not None:
+            task_id = match(req.get("a2a_task_id") or req.get("task_id"), UUID)
+            run = req.get("invocation_run")
+            matched = inv_intervals.get((peer, task_id, str(run))) if task_id and run is not None else None
+            if matched:
+                start, end = matched
+                at = end
         if not at:
             continue
         sample = {"peer": peer, "at": at}
-        if start and end and output is not None:
+        if start and end and output is not None and time_value(end) > time_value(start):
             sample.update(start=start, output_tokens=output)
         usd = metric(req.get("estimate_usd"))
         if usd is None:
@@ -182,21 +223,26 @@ def project(raw, price_table=None):
             original["callback_peer"] = task["owner"]
 
     rates = price_table[0] if price_table else None
-    responses = response_usage(entries(a2a.get("requests")), agents, rates)
-    if rates:
-        by_peer = {}
-        for sample in responses:
-            bucket = by_peer.setdefault(sample["peer"], [0, 0, 0.0])
-            bucket[0] += 1
-            if "usd" in sample:
-                bucket[1] += 1
-                bucket[2] += sample["usd"]
-        for peer, summary in agents.items():
-            total, priced, usd_sum = by_peer.get(peer, (0, 0, 0.0))
-            if priced and (summary["priced_responses"] is None or priced > summary["priced_responses"]):
-                summary["response_count"] = max(summary["response_count"] or 0, total)
-                summary["priced_responses"] = priced
-                summary["cost_usd"] = usd_sum
+    inv_intervals = invocation_intervals(entries(a2a.get("invocations")), agents)
+    responses = response_usage(entries(a2a.get("requests")), agents, rates, inv_intervals)
+    by_peer = {}
+    for sample in responses:
+        by_peer.setdefault(sample["peer"], []).append(sample)
+    for peer, summary in agents.items():
+        peer_samples = by_peer.get(peer, [])
+        if not peer_samples:
+            continue
+        tps_val, timed_cnt = coalesced_tps(peer_samples)
+        if tps_val is not None and timed_cnt > (summary["timed_responses"] or 0):
+            summary["response_count"] = max(summary["response_count"] or 0, len(peer_samples))
+            summary["timed_responses"] = timed_cnt
+            summary["tps"] = tps_val
+        if rates:
+            priced_samples = [s["usd"] for s in peer_samples if "usd" in s]
+            if priced_samples and len(priced_samples) > (summary["priced_responses"] or 0):
+                summary["response_count"] = max(summary["response_count"] or 0, len(peer_samples))
+                summary["priced_responses"] = len(priced_samples)
+                summary["cost_usd"] = sum(priced_samples)
 
     machine = object_fields(raw.get("machine"))
     phases, gates = workflow(raw, a2a)

@@ -1,11 +1,13 @@
 """Publish the CRUCIBLE-WIN-17 ENVI snapshot for the loopback dashboard."""
 
 import re
+from pathlib import Path
 
 from runtime_collector import (
     CONTROL_TEXT, DISPLAY_LIMITS, KNOWN_SECRET, MODEL, PEER, STATES, TYPES, USAGE, UUID,
-    InvalidSnapshot, choice, collector_parser, display_text, entries, fetch_snapshot, match,
-    object_fields, observe, run_collector, utc_stamp,
+    InvalidSnapshot, attributed_call, bounded_subsets, choice, collector_parser, display_text,
+    entries, fetch_snapshot, match, object_fields, observe, project_estimates,
+    read_flowline_prices, run_collector, time_value, utc_stamp,
 )
 
 SCHEMA = "envi-dashboard-runtime-v1"
@@ -60,7 +62,40 @@ def invocation(raw, owners):
     }
 
 
-def project(raw):
+def attribute_invocations(calls):
+    """Attribute finished ENVI CLI calls via monotonic per-peer session deltas."""
+    ordered = sorted(calls, key=lambda item: (time_value(item["started_at"]), item["reference"]))
+    prior_by_peer = {}
+    for call in ordered:
+        finish = time_value(call.get("finished_at"))
+        start = time_value(call.get("started_at"))
+        raw_counts = call["usage"][-1] if call.get("usage") else {}
+        if not (finish and start and finish > start and raw_counts and any(raw_counts.values())):
+            continue
+        counts = bounded_subsets(raw_counts)
+        if not counts:
+            continue
+        prior = prior_by_peer.get(call["peer"])
+        prior_by_peer[call["peer"]] = (call, counts)
+        if prior:
+            prev_call, prev_counts = prior
+            same_config = (
+                prev_call.get("requested_model") == call.get("requested_model")
+                and prev_call.get("requested_effort") == call.get("requested_effort")
+                and time_value(prev_call.get("finished_at")) <= start
+            )
+            shared = [k for k in counts if k in prev_counts]
+            monotonic = bool(shared) and all(counts[k] >= prev_counts[k] for k in shared)
+            if same_config and monotonic:
+                delta = bounded_subsets({k: counts[k] - prev_counts[k] for k in shared})
+                if delta and any(delta.values()):
+                    call["attribution"] = attributed_call("session_delta", delta, call, prev_call["reference"])
+                    continue
+        call["attribution"] = attributed_call("new_session", counts, call)
+    return ordered
+
+
+def project(raw, price_table=None):
     raw = object_fields(raw)
     machine = object_fields(raw.get("machine"))
     at, protocol = utc_stamp(raw.get("at")), match(raw.get("protocol"), r"[A-Za-z0-9][A-Za-z0-9. -]{0,23}")
@@ -104,20 +139,30 @@ def project(raw):
             raise InvalidSnapshot()
         owners[task_id] = item["owner"]
         tasks.append(task(item, peers))
-    return {
+    invocations = attribute_invocations([
+        call for item in map(object_fields, raw["invocations"]) if (call := invocation(item, owners))
+    ])
+    pricing = project_estimates(invocations, price_table) if price_table else None
+    result = {
         "at": at, "source_id": raw["source_id"], "run_id": RUN, "protocol": protocol,
         "machine": {"id": MACHINE, "name": NAME, "os": match(machine.get("os"), r"Windows(?: Server [0-9]{4}| [0-9]{2})?")},
         "campaign_state": choice(raw.get("campaign_state"), {"active", "completed"}),
         "agents": agents, "tasks": tasks, "gates": decisions, "workflow": workflow,
-        "invocations": [call for item in map(object_fields, raw["invocations"]) if (call := invocation(item, owners))],
+        "invocations": invocations,
     }
+    if pricing:
+        result["pricing"] = pricing
+    return result
 
 
 def main():
+    default_prices = Path.home() / "Library" / "Caches" / "local.zy.flowline" / "prices.plist"
     parser = collector_parser(__doc__)
+    parser.add_argument("--flowline-prices", type=Path, default=default_prices if default_prices.is_file() else None)
     args = parser.parse_args()
     return run_collector(parser, args, lambda previous: observe(
-        lambda: project(fetch_snapshot(47930, "/dashboard")), previous, SCHEMA,
+        lambda: project(fetch_snapshot(47930, "/dashboard"), read_flowline_prices(args.flowline_prices)),
+        previous, SCHEMA,
     ))
 
 

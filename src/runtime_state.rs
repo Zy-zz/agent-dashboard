@@ -332,7 +332,7 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
             && snapshot.machine.name == "CRUCIBLE-WIN-17"
             && snapshot.source_id == "a2a:crucible-win-17:envi-personal"
             && snapshot.run_id == "envi-personal"
-            && snapshot.phases.is_none() && snapshot.responses.is_none() && snapshot.pricing.is_none()
+            && snapshot.phases.is_none() && snapshot.responses.is_none()
             && snapshot.workflow.as_deref().is_some_and(|stages| {
                 matches!(stages, [m0, m1] if m0.id == "M0" && m0.depends.is_empty()
                     && m1.id == "M1" && m1.depends == ["M0"])
