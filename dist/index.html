@@ -3884,6 +3884,7 @@ function renderTelemetryDock(machines) {
   const multi = machines.length > 1;
   $('#dock-machine-group').innerHTML = (multi ? `<button class="seg-btn dock-mac-btn ${ui.dockMachine === 'all' ? 'active' : ''}" type="button" data-dock-machine="all">全部</button>` : '') +
     machines.map(m => `<button class="seg-btn dock-mac-btn ${ui.dockMachine === m.key ? 'active' : ''}" type="button" data-dock-machine="${h(m.key)}" title="${h(m.label)}">${h(multi && machines.length >= 3 ? m.shortLabel : m.label)}</button>`).join('');
+  $$('[data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === ui.dockRange));
 
   const minutes = ui.dockRange === 'all' ? null : Number(ui.dockRange);
 
@@ -3915,19 +3916,24 @@ function renderTelemetryDock(machines) {
       ui.selectedChartSeries = null;
     }
     let totalCost = 0, costCount = 0;
+    const winStatsByKey = new Map();
     machines.forEach((m, i) => {
       if (ui.hiddenChartSeries.has(m.key)) return;
       const series = runtimeChartSeries(m.calls, minutes, m.nowMs);
+      const ws = runtimeUsageStats(series.map(s => s.call));
+      winStatsByKey.set(m.key, ws);
       const tr = runtimeChartTracks(series, m.roles, 'all')[0];
       if (tr?.points?.length) {
         tpsTracks.push({...tr, key: m.key, name: m.label, color: palette[i % palette.length], dashed: i > 0});
         costTracks.push({...tr, key: m.key, name: m.label, color: palette[i % palette.length], dashed: i > 0});
       }
-      if (Number.isFinite(m.cost)) { totalCost += m.cost; costCount++; }
+      if (Number.isFinite(ws.cost)) { totalCost += ws.cost; costCount++; }
     });
     const selMachine = ui.selectedChartSeries ? visibleMachines.find(m => m.key === ui.selectedChartSeries) : null;
-    const shownTps = selMachine ? selMachine.tps : (visibleMachines.find(m => Number.isFinite(m.tps))?.tps ?? null);
-    const shownCost = selMachine ? selMachine.cost : (costCount ? totalCost : null);
+    const selStats = selMachine ? winStatsByKey.get(selMachine.key) : null;
+    const firstWinTps = visibleMachines.map(m => winStatsByKey.get(m.key)?.rate).find(Number.isFinite) ?? null;
+    const shownTps = selStats ? (Number.isFinite(selStats.rate) ? selStats.rate : null) : firstWinTps;
+    const shownCost = selStats ? (Number.isFinite(selStats.cost) ? selStats.cost : null) : (costCount ? totalCost : null);
     $('#dock-tps').textContent = shownTps !== null ? shownTps.toFixed(1) : '未知';
     $('#dock-cost').textContent = shownCost !== null ? fmtUsd(shownCost) : '未知';
     $('#dock-cov').textContent = selMachine
@@ -3942,10 +3948,10 @@ function renderTelemetryDock(machines) {
       </button>`;
     }).join('');
     $('#chart-tps-peak').textContent = selMachine
-      ? `${selMachine.shortLabel} · ${selMachine.tps !== null ? selMachine.tps.toFixed(1) + ' tok/s' : 'TPS 未知'}`
+      ? `${selMachine.shortLabel} · ${shownTps !== null ? shownTps.toFixed(1) + ' tok/s' : 'TPS 未知'}`
       : (shownTps !== null ? `当前 ${shownTps.toFixed(1)} tok/s` : 'TPS 未知');
     $('#chart-cost-total').textContent = selMachine
-      ? `${selMachine.shortLabel} · ${fmtUsd(selMachine.cost)}`
+      ? `${selMachine.shortLabel} · ${shownCost !== null ? fmtUsd(shownCost) : '未知'}`
       : (costCount ? `合计 ${fmtUsd(totalCost)}` : '未知');
     const emptyHint = !visibleMachines.length ? '已隐藏全部曲线 · 点击上方标签重新显示' : '暂无区间数据';
     tpsWrap.innerHTML = buildSvgChart(tpsWrap, tpsTracks, 'rate', 'tps', emptyHint, ui.selectedChartSeries);
