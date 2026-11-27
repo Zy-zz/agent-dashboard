@@ -418,6 +418,7 @@ export function runtimeFleet(snapshot, definition=[], altium=null, envi=null){
     altiumCalls:(altium?.responses??[]).map((response,index)=>({
       altium_response:true,peer:response.peer,reference:`${response.peer}:${response.at}:${index}`,
       started_at:response.start,finished_at:response.at,estimated_usd:response.usd,
+      ...(response.group_id?{group_id:response.group_id}:{}),
       attribution:{basis:'observed_response',elapsed_ms:Date.parse(response.at)-Date.parse(response.start),
         tokens:{output_tokens:response.output_tokens}},
     }))};

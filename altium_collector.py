@@ -16,6 +16,8 @@ HOST = "zy-windows-01"
 STALE_SECONDS = 60
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 PHASE = r"P(?:[0-9]|1[0-7])"
+GROUP_ID = r"[a-z0-9][a-z0-9-]{0,39}"
+GROUP_STATUSES = {"active", "completed", "archived"}
 PHASE_STATES = {"verified", "accepted_bounded", "repair_in_progress", "awaiting_dependency",
                 "prerequisite_unpassed", "planned", "in_progress", "failed"}
 
@@ -54,7 +56,7 @@ def agent_summary(agent, peer):
     }
 
 
-def task_summary(task, owner, task_id):
+def task_summary(task, owner, task_id, group_ids=None):
     category = task.get("task_category")
     # Altium legacy task names may contain raw dispatch text. Use only a short, allowlisted title.
     name = task.get("name")
@@ -62,6 +64,7 @@ def task_summary(task, owner, task_id):
     if category != "callback" and isinstance(name, str):
         first_phrase = re.split(r"[\r\n:：。；;，]|" + UUID, name[:200], maxsplit=1)[0].strip()
         title = display_text(name, 72) or display_text(first_phrase, 72)
+    gid = choice(task.get("group_id"), group_ids) if group_ids is not None else match(task.get("group_id"), GROUP_ID)
     return {
         "id": task_id, "owner": owner,
         "stage": match(task.get("phase"), PHASE),
@@ -75,7 +78,38 @@ def task_summary(task, owner, task_id):
         "review_of_task_id": match(task.get("review_of_task_id"), UUID),
         "callback_peer": None,
         "artifact_ids": [],
+        **({"group_id": gid} if gid else {}),
     }
+
+
+def project_groups(raw_groups, raw_active, peers):
+    if not isinstance(raw_groups, list) or not raw_groups:
+        return None, None
+    groups, group_ids = [], set()
+    for item in map(object_fields, raw_groups):
+        gid = match(item.get("id"), GROUP_ID)
+        name = display_text(item.get("name"), 72)
+        status = choice(item.get("status"), GROUP_STATUSES)
+        created_at = timestamp(item.get("created_at"))
+        archived_at = timestamp(item.get("archived_at")) if item.get("archived_at") is not None else None
+        launched_by = choice(item.get("launched_by"), peers | {"operator"})
+        stages = [s for s in entries(item.get("stages")) if match(s, PHASE)]
+        group_peers = [p for p in entries(item.get("peers")) if choice(p, peers)]
+        if not (gid and gid not in group_ids and name and status and created_at and launched_by and stages and group_peers):
+            continue
+        group_ids.add(gid)
+        group = {
+            "id": gid, "name": name, "stages": list(dict.fromkeys(stages)),
+            "status": status, "created_at": created_at, "launched_by": launched_by,
+            "peers": list(dict.fromkeys(group_peers)),
+        }
+        if archived_at:
+            group["archived_at"] = archived_at
+        groups.append(group)
+    if not groups:
+        return None, None
+    active_group_id = choice(raw_active, group_ids) if raw_active is not None else None
+    return groups, active_group_id
 
 
 def workflow(raw, a2a):
@@ -158,9 +192,10 @@ def coalesced_tps(samples):
     return (total_out / elapsed if elapsed > 0 else None), len(timed)
 
 
-def response_usage(requests, agents, rates=None, inv_intervals=None):
+def response_usage(requests, agents, rates=None, inv_intervals=None, group_ids=None, task_groups=None):
     samples = {}
     inv_intervals = inv_intervals or {}
+    task_groups = task_groups or {}
     for req in map(object_fields, requests):
         peer = match(req.get("peer_id"), PEER)
         response_id = match(req.get("response_id"), r"[A-Za-z0-9_-]{1,128}")
@@ -170,8 +205,8 @@ def response_usage(requests, agents, rates=None, inv_intervals=None):
         start, end = timestamp(req.get("started_utc")), timestamp(req.get("ended_utc"))
         output = count(req.get("output_tokens"))
         at = end or timestamp(req.get("recorded_utc"))
+        task_id = match(req.get("a2a_task_id") or req.get("task_id"), UUID)
         if (not start or not end) and output is not None:
-            task_id = match(req.get("a2a_task_id") or req.get("task_id"), UUID)
             run = req.get("invocation_run")
             matched = inv_intervals.get((peer, task_id, str(run))) if task_id and run is not None else None
             if matched:
@@ -180,6 +215,9 @@ def response_usage(requests, agents, rates=None, inv_intervals=None):
         if not at:
             continue
         sample = {"peer": peer, "at": at}
+        gid = (choice(req.get("group_id"), group_ids) if group_ids is not None else match(req.get("group_id"), GROUP_ID)) or (task_groups.get(task_id) if task_id else None)
+        if gid:
+            sample["group_id"] = gid
         if start and end and output is not None and time_value(end) > time_value(start):
             sample.update(start=start, output_tokens=output)
         usd = metric(req.get("estimate_usd"))
@@ -211,21 +249,25 @@ def project(raw, price_table=None):
     if "governor" not in agents:
         raise InvalidSnapshot("Altium governor missing")
 
+    groups, active_group_id = project_groups(a2a.get("groups"), a2a.get("active_group_id"), set(agents))
+    group_ids = {g["id"] for g in groups} if groups is not None else None
+
     tasks = {}
     for task in map(object_fields, a2a["tasks"]):
         task_id = match(task.get("id"), UUID)
         owner = match(task.get("peer_id"), PEER)
         if not task_id or task_id in tasks or owner not in agents:
             raise InvalidSnapshot("invalid Altium task list")
-        tasks[task_id] = task_summary(task, owner, task_id)
+        tasks[task_id] = task_summary(task, owner, task_id, group_ids)
     for task in tasks.values():
         original = tasks.get(task["source_task_id"])
         if task["type"] == "callback" and original and original["owner"] == task["source_peer"]:
             original["callback_peer"] = task["owner"]
 
+    task_groups = {tid: t["group_id"] for tid, t in tasks.items() if t.get("group_id")}
     rates = price_table[0] if price_table else None
     inv_intervals = invocation_intervals(entries(a2a.get("invocations")), agents)
-    responses = response_usage(entries(a2a.get("requests")), agents, rates, inv_intervals)
+    responses = response_usage(entries(a2a.get("requests")), agents, rates, inv_intervals, group_ids, task_groups)
     by_peer = {}
     for sample in responses:
         by_peer.setdefault(sample["peer"], []).append(sample)
@@ -248,7 +290,7 @@ def project(raw, price_table=None):
     machine = object_fields(raw.get("machine"))
     phases, gates = workflow(raw, a2a)
     run = f"altium-personal-{root}"
-    return {
+    result = {
         "at": min(runtime_at, dashboard_at),
         "source_id": f"a2a:{HOST}:{run}",
         "machine": {"id": f"a2a:{HOST}", "name": HOST, "os": display_text(machine.get("os"), 40)},
@@ -261,6 +303,11 @@ def project(raw, price_table=None):
         "phases": phases,
         "responses": responses,
     }
+    if groups is not None:
+        result["groups"] = groups
+    if active_group_id is not None:
+        result["active_group_id"] = active_group_id
+    return result
 
 
 def main():

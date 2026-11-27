@@ -14,7 +14,7 @@ use std::{
 pub const VASP_SCHEMA: &str = "vasp-dashboard-runtime-v1";
 pub const ALTIUM_SCHEMA: &str = "altium-dashboard-runtime-v1";
 pub const ENVI_SCHEMA: &str = "envi-dashboard-runtime-v1";
-const MAX_STATE: u64 = 2 * 1024 * 1024;
+const MAX_STATE: u64 = 8 * 1024 * 1024;
 const MAX_ASSIGNMENT_CHARS: usize = 16_000;
 const STALE_AFTER: Duration = Duration::from_secs(30);
 
@@ -140,6 +140,8 @@ struct AltiumResponse {
     output_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]

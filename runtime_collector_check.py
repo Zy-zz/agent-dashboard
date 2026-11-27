@@ -553,6 +553,63 @@ class CollectorCheck(unittest.TestCase):
                 state = collector.collect(WORKFLOW, codex_quota_file=qfile)
             self.assertEqual(state["snapshot"]["codex_weekly"]["remaining_percent"], 86.0)
 
+    def test_altium_multi_group_projection(self):
+        import altium_collector as ac
+        t1 = "11111111-1111-4111-8111-111111111111"
+        t2 = "22222222-2222-4222-8222-222222222222"
+        root = "33333333-3333-4333-8333-333333333333"
+        raw = {
+            "schema": 1,
+            "generated_utc": "2026-11-27T09:45:00Z",
+            "root_session_id": root,
+            "machine": {"os": "Windows Server 2022"},
+            "phases": [{"id": "P9", "name": "Visual Parity", "state": "repair_in_progress"}],
+            "a2a": {
+                "schema": 1,
+                "runtime_at": "2026-11-27T09:45:00Z",
+                "backend": "codex-cli",
+                "active_group_id": "group-02",
+                "groups": [
+                    {
+                        "id": "group-01", "name": "P9 Initial", "stages": ["P9"], "status": "completed",
+                        "created_at": "2026-11-26T05:00:00Z", "archived_at": "2026-11-27T09:40:00Z",
+                        "launched_by": "operator", "peers": ["worker-01"],
+                    },
+                    {
+                        "id": "group-02", "name": "P9 REA", "stages": ["P9"], "status": "active",
+                        "created_at": "2026-11-27T09:40:00Z",
+                        "launched_by": "governor", "peers": ["worker-01"],
+                    },
+                ],
+                "agents": [
+                    {"id": "governor", "role": "coordination", "response_count": 1, "timed_responses": 1, "priced_responses": 1, "tps": 20.0, "priced_subtotal_usd": 1.25},
+                    {"id": "worker-01", "role": "implementation", "response_count": 2, "timed_responses": 2, "priced_responses": 2, "tps": 30.0, "priced_subtotal_usd": 3.5},
+                ],
+                "tasks": [
+                    {"id": t1, "peer_id": "worker-01", "phase": "P9", "group_id": "group-01", "task_category": "implementation", "state": "completed", "created_utc": "2026-11-26T06:00:00Z", "completed_utc": "2026-11-26T06:10:00Z"},
+                    {"id": t2, "peer_id": "worker-01", "phase": "P9", "group_id": "group-02", "task_category": "implementation", "state": "working", "created_utc": "2026-11-27T09:41:00Z"},
+                ],
+                "requests": [
+                    {"response_id": "resp_g1", "peer_id": "worker-01", "a2a_task_id": t1, "group_id": "group-01", "response_completed": True, "association_state": "unique_invocation_interval", "started_utc": "2026-11-26T06:01:00Z", "ended_utc": "2026-11-26T06:02:00Z", "output_tokens": 1200, "estimate_usd": 2.0},
+                    {"response_id": "resp_g2", "peer_id": "worker-01", "a2a_task_id": t2, "response_completed": True, "association_state": "unique_invocation_interval", "started_utc": "2026-11-27T09:42:00Z", "ended_utc": "2026-11-27T09:43:00Z", "output_tokens": 1800, "estimate_usd": 1.5},
+                    {"response_id": "resp_gov", "peer_id": "governor", "group_id": "group-02", "response_completed": True, "association_state": "unique_invocation_interval", "started_utc": "2026-11-27T09:40:10Z", "ended_utc": "2026-11-27T09:40:40Z", "output_tokens": 600, "estimate_usd": 1.25},
+                ],
+                "gates": {"P9": {"decision": "unknown"}},
+                "invocations": [],
+            },
+        }
+        snap = ac.project(raw)
+        self.assertEqual(snap["active_group_id"], "group-02")
+        self.assertEqual([g["id"] for g in snap["groups"]], ["group-01", "group-02"])
+        by_task = {t["id"]: t["group_id"] for t in snap["tasks"]}
+        self.assertEqual(by_task, {t1: "group-01", t2: "group-02"})
+        by_group = {}
+        for r in snap["responses"]:
+            by_group[r["group_id"]] = by_group.get(r["group_id"], 0.0) + r["usd"]
+        self.assertAlmostEqual(by_group["group-01"], 2.0)
+        self.assertAlmostEqual(by_group["group-02"], 2.75)
+        self.assertAlmostEqual(sum(by_group.values()), sum(a["cost_usd"] for a in snap["agents"]))
+
 
 if __name__ == "__main__":
     unittest.main()

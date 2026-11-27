@@ -255,7 +255,8 @@ function buildLiveMachines() {
         : r.calls.filter(c => (c.group_id || defaultGroupId) === activeGroupFilter);
       const peerCalls = sp.key === 'altium' ? mCalls.filter(c => c.peer === r.peer) : roleCalls;
       const pStats = runtimeUsageStats(peerCalls);
-      const pReadout = r.altium
+      const useAltiumAggregate = Boolean(r.altium) && activeGroupFilter === 'all';
+      const pReadout = useAltiumAggregate
         ? runtimeUsageReadout({
             rate: r.altium.tps ?? pStats.rate,
             cost: (Number.isFinite(pStats.cost) && pStats.priced > (r.altium.priced_responses || 0)) ? pStats.cost : (r.altium.cost_usd ?? pStats.cost),
@@ -265,10 +266,10 @@ function buildLiveMachines() {
           }, pricing)
         : runtimeUsageReadout(pStats, pricing);
 
-      const effectiveCost = r.altium
+      const effectiveCost = useAltiumAggregate
         ? ((Number.isFinite(pStats.cost) && pStats.priced > (r.altium.priced_responses || 0)) ? pStats.cost : (r.altium.cost_usd ?? pStats.cost))
         : pStats.cost;
-      const effectiveTps = r.altium ? (r.altium.tps ?? pStats.rate) : pStats.rate;
+      const effectiveTps = useAltiumAggregate ? (r.altium.tps ?? pStats.rate) : pStats.rate;
       const activeTask = roleTasks.find(t => t.state === 'working') || roleTasks[0];
       const doneCnt = roleTasks.filter(t => t.state === 'completed').length;
       const derivedState = activeGroupFilter === 'all'

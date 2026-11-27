@@ -20,8 +20,8 @@ from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota, read_cached_sessi
 SCHEMA = "vasp-dashboard-runtime-v1"
 POLL_SECONDS = 5
 STALE_SECONDS = 30
-MAX_RESPONSE = 16 * 1024 * 1024
-MAX_STATE = 2 * 1024 * 1024
+MAX_RESPONSE = 64 * 1024 * 1024
+MAX_STATE = 8 * 1024 * 1024
 MAX_PRICE_BYTES = 4 * 1024 * 1024
 WORKFLOW = Path(__file__).with_name("src") / "workflow.json"
 STAGES = tuple(f"P{i}" for i in range(13))
