@@ -21,7 +21,9 @@ const cliLabels = {
   submitted:'已提交',working:'运行中',completed:'CLI 已完成',failed:'失败',
   canceled:'已取消','input-required':'等待输入',rejected:'被拒绝',unknown:'未知',
 };
-const gateLabels = {passed:'已验收',failed:'验收失败',unknown:'验收未知',planned:'计划中'};
+const gateLabels = {passed:'已验收',failed:'验收失败',unknown:'验收未知',planned:'计划中',verified:'已验证',
+  accepted_bounded:'限定验收',repair_in_progress:'整改中',awaiting_dependency:'等待前置验收',
+  prerequisite_unpassed:'前置未通过',in_progress:'执行中'};
 const roleMarks = {coordination:'lead',discovery:'research','scientific-implementation':'test','dashboard-implementation':'build','independent-review':'verify'};
 const roleLabels = {idle:'空闲',running:'运行中',submitted:'已提交',completed:'CLI 已完成',failed:'失败',blocked:'受阻',canceled:'已取消',unknown:'未知'};
 const usageLabels = {input_tokens:'输入',cached_input_tokens:'缓存读取（含于输入）',output_tokens:'输出',reasoning_output_tokens:'推理（含于输出）',cache_write_input_tokens:'缓存写入'};
@@ -29,6 +31,7 @@ const peerPattern = /^(?:governor|worker-[0-9]{2})$/;
 const taskPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hostPattern = /^zy-[a-z0-9-]{1,20}-[0-9]{2}$/;
 const runPattern = /^vasp-personal(?:-[a-z0-9-]{1,24})?$/;
+const altiumPhasePattern = /^P(?:[0-9]|1[0-7])$/;
 const assignmentCharLimit = 16_000;
 const assignmentReference = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/gi;
 const assignmentShortReference = /((?:\b(?:commit|rev(?:ision)?|hash|sha(?:-?(?:1|256))?|head|baseline|ref(?:erence)?|git(?:[ \t]+(?:show|checkout))?)\b|提交(?:号|哈希)?|基线)[- \t:：=\/#(\[]*[\x60'"]?)[0-9a-f]{7,15}\b/gi;
@@ -48,7 +51,7 @@ function clock(value){
 }
 
 export const runtimeRateLabel = 'TPS';
-const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值'};
+const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值',observed_response:'已观测响应'};
 const rateBasis = '已完成回执的可归因输出 ÷ 调用区间的并集时长（含工具与等待）';
 const costBasis = 'API 等值 USD 估算 · ChatGPT 实付未知';
 const invalidLabelChar = /[^A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]/u;
@@ -95,9 +98,11 @@ export function runtimeCallRate(call){
 
 function callEstimate(call){
   const usd=call?.estimated_usd,tokens=callUsage(call)?.tokens;
+  if(!Number.isFinite(usd)||usd<0)return null;
+  if(call.altium_response)return usd;
   if(typeof call?.verified_model!=='string'||!validCount(tokens?.input_tokens)||
     !validCount(tokens?.output_tokens)||!validCount(tokens?.cached_input_tokens)||tokens.cached_input_tokens>tokens.input_tokens)return null;
-  return Number.isFinite(usd)&&usd>=0?usd:null;
+  return usd;
 }
 
 function uniqueRuntimeCalls(calls){
@@ -160,7 +165,8 @@ export function runtimeChartSeries(calls, minutes=null, now=Date.now()){
   const since=minutes===null?-Infinity:now-minutes*60_000;
   return uniqueRuntimeCalls(calls).map(call=>{
     const at=call.finished_at??call.started_at;
-    return {call,at,time:Date.parse(at),rate:runtimeCallRate(call)};
+    const time=Date.parse(at);
+    return {call,at,time,bucket:call.altium_response?Math.floor(time/60_000)*60_000:time,rate:runtimeCallRate(call)};
   }).filter(point=>point.time>=since).sort((a,b)=>a.time-b.time);
 }
 
@@ -171,6 +177,8 @@ function countsMarkup(tokens){
 }
 
 export function runtimeUsageReadout(stats,pricing){
+  const altium=pricing?.source==='altium_responses';
+  const unit=altium?'条响应':'条回执';
   const updated=pricing?.catalog_updated_ms;
   const priceTime=Number.isSafeInteger(updated)&&updated>=0&&updated<=8_640_000_000_000_000
     ?' · 价表更新 '+new Date(updated).toISOString():' · 价表更新时间未知';
@@ -178,9 +186,9 @@ export function runtimeUsageReadout(stats,pricing){
   return {rate:runtimeRateValue(stats.rate),
     cost:estimated?(stats.priced<stats.count?'部分 ':'≈ ')+estimateAmount(stats.cost):'未知',
     coverage:`${stats.measured}/${stats.count} TPS · ${stats.priced}/${stats.count} Cost`,
-    rateTitle:`${rateBasis} · ${stats.measured}/${stats.count} 条回执 · 完成后更新`+
+    rateTitle:`${altium?'已计时响应的输出 ÷ 匹配响应区间的并集时长':rateBasis} · ${stats.measured}/${stats.count} ${unit} · 完成后更新`+
       (Number.isFinite(stats.rate)?` · ${stats.rate} tok/s`:''),
-    costTitle:`${costBasis} · ${pricing?.source==='flowline_local_plist'?'Flowline 本地价表'+priceTime:'Flowline 价表不可用'} · ${stats.priced}/${stats.count} 条可估算`+
+    costTitle:`${costBasis} · ${altium?'Altium 源看板逐响应报价':pricing?.source==='flowline_local_plist'?'Flowline 本地价表'+priceTime:'Flowline 价表不可用'} · ${stats.priced}/${stats.count} 条可估算`+
       (estimated?` · USD ${stats.cost}`:'')};
 }
 
@@ -206,9 +214,9 @@ function runtimeTimeline(series,receipts){
     do{
       last=receipts[index++];
       addReceipt(totals,last.call);
-    }while(receipts[index]?.time===first.time);
+    }while(receipts[index]?.bucket===first.bucket);
     const stats=receiptStats(totals);
-    points.push({...stats,at:first.at,time:first.time,name:series.name,key:series.id+':'+last.call.reference,
+    points.push({...stats,at:last.at,time:first.bucket,name:series.name,key:series.id+':'+last.call.reference,
       rate:stats.measured===previousMeasured?null:stats.rate,
       cost:stats.priced===previousPriced?null:stats.cost});
   }
@@ -230,20 +238,25 @@ export function runtimePointLabel(point,pricing){
 
 export function runtimeChartPlot(tracks,width,pricing){
   const points=tracks.flatMap(track=>track.points);
-  if(!points.length)return {points,markup:'暂无区间调用回执'};
+  if(!points.length)return {points,markup:pricing?.source==='altium_responses'?'暂无区间响应记录':'暂无区间调用回执'};
   const descriptions=points.map(point=>esc(runtimePointLabel(point,pricing)));
-  const left=76,right=width-12,height=186;
+  const metrics=[['rate','TPS',25,72],['cost','Cost',110,157]].map(([field,label,top,bottom])=>{
+    const max=points.reduce((value,point)=>Math.max(value,point[field]??0),0);
+    const known=points.some(point=>point[field]!==null);
+    const maxLabel=known?(field==='rate'?runtimeRateValue(max):estimateAmount(max)):'未知';
+    return {field,label,top,bottom,max,known,maxLabel};
+  });
+  const left=Math.max(76,12+Math.max(...metrics.map(metric=>metric.maxLabel.length))*6),right=width-12,height=186;
   const first=points.reduce((time,point)=>Math.min(time,point.time),Infinity);
   const last=points.reduce((time,point)=>Math.max(time,point.time),-Infinity);
   const x=point=>first===last?(left+right)/2:left+(right-left)*(point.time-first)/(last-first);
   let svg='',hits='';
-  for(const [field,label,top,bottom] of [['rate','TPS',20,72],['cost','Cost',105,157]]){
-    const max=points.reduce((value,point)=>Math.max(value,point[field]??0),0);
+  for(const {field,label,top,bottom,max,known,maxLabel} of metrics){
     const y=value=>value===null?bottom+7:bottom-value/(max||1)*(bottom-top);
-    const maxLabel=points.some(point=>point[field]!==null)?(field==='rate'?runtimeRateValue(max):estimateAmount(max)):'未知';
-    svg+=`<text x="8" y="${top-5}" class="chart-axis">${label}</text>`+
-      `<text x="${left-5}" y="${top+3}" text-anchor="end" class="chart-axis">${maxLabel}</text>`+
+    svg+=`<text x="8" y="${top-13}" class="chart-axis" data-axis-label="${field}">${label}</text>`+
+      `<text x="${left-6}" y="${top+4}" text-anchor="end" class="chart-axis" data-axis-max="${field}">${maxLabel}</text>`+
       `<line x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}" class="chart-grid"/>`;
+    if(!known)continue;
     let index=0;
     for(const track of tracks){
       let path='',connect=false,marks='';
@@ -255,7 +268,7 @@ export function runtimeChartPlot(tracks,width,pricing){
         const style=value===null?'gap':contributing<point.count?'partial':'point';
         const description=descriptions[index];
         marks+=`<circle cx="${px}" cy="${py}" r="3.4" stroke="${track.color}" class="runtime-chart-${style}"><title>${description}</title></circle>`;
-        hits+=`<button type="button" class="runtime-chart-hit" data-chart-point="${index++}"${field==='cost'?' tabindex="-1"':''} style="left:${px-7}px;top:${py-7}px" aria-label="${description}" title="${description}"></button>`;
+        hits+=`<button type="button" class="runtime-chart-hit" data-chart-point="${index++}"${field==='cost'&&metrics[0].known?' tabindex="-1"':''} style="left:${px-7}px;top:${py-7}px" aria-label="${description}" title="${description}"></button>`;
       }
       if(path)svg+=`<path d="${path.trim()}" stroke="${track.color}" class="runtime-chart-line"/>`;
       svg+=marks;
@@ -278,7 +291,8 @@ function validRuntimeSnapshot(snapshot, schema) {
     snapshot.agents.every(agent => peerPattern.test(agent?.id)) &&
     Array.isArray(snapshot.tasks) && snapshot.tasks.every(task => taskPattern.test(task?.id) && peerPattern.test(task.owner) && Array.isArray(task.artifact_ids)) &&
     Array.isArray(snapshot.invocations) && snapshot.invocations.every(call => peerPattern.test(call?.peer) && taskPattern.test(call.task_id) && stamp(call.started_at) && typeof call.reference==='string' && Array.isArray(call.usage)) &&
-    snapshot.gates && (altium ? Object.keys(snapshot.gates).length===0 && snapshot.invocations.length===0 :
+    snapshot.gates && (altium ? snapshot.invocations.length===0 &&
+      Object.entries(snapshot.gates).every(([id,gate])=>altiumPhasePattern.test(id)&&gate&&has(gateLabels,gate.decision)&&Array.isArray(gate.evidence)) :
       Array.from({length:13}, (_, i) => snapshot.gates[`P${i}`]).every(gate => gate && has(gateLabels, gate.decision) && Array.isArray(gate.evidence)));
 }
 
@@ -367,9 +381,15 @@ function roleState(tasks){
 
 export function runtimeFleet(snapshot, definition=[], altium=null){
   const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??(altium?'Altium':'VASP')},
-    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,workflow:definition};
+    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,workflow:definition,
+    altiumCalls:(altium?.responses??[]).map((response,index)=>({
+      altium_response:true,peer:response.peer,reference:`${response.peer}:${response.at}:${index}`,
+      started_at:response.start,finished_at:response.at,estimated_usd:response.usd,
+      attribution:{basis:'observed_response',elapsed_ms:Date.parse(response.at)-Date.parse(response.start),
+        tokens:{output_tokens:response.output_tokens}},
+    }))};
   if(snapshot)appendRuntime(data,snapshot,definition,false);
-  if(altium)appendRuntime(data,altium,[],true);
+  if(altium)appendRuntime(data,altium,altium.phases??[],true);
   return data;
 }
 
@@ -631,6 +651,15 @@ export function workflowStages(definition, snapshot, tasks=describeTasks(snapsho
   });
 }
 
+export function altiumWorkflowStages(snapshot,tasks){
+  const phases=snapshot?.phases??[];
+  const ids=new Set(phases.map(phase=>phase.id));
+  return workflowStages(phases.map(({status:reportedStatus,...phase})=>({...phase,reportedStatus,altium:true,phase:'Altium',authorized:true,
+    depends:phase.depends.filter(id=>ids.has(id))})),snapshot,tasks)
+    .map(({reportedStatus,...stage})=>({...stage,status:stage.gate?.decision==='passed'?'passed':
+      reportedStatus!=='unknown'&&has(gateLabels,reportedStatus)?reportedStatus:stage.status}));
+}
+
 export function workflowDiagram(stages, selected, columns = 5) {
   const width = columns * 200;
   const height = Math.ceil(stages.length / columns) * 96;
@@ -663,8 +692,10 @@ export function workflowDetail(stage, allTasks=[]){
   const gate=stage.gate;
   const refs=stage.evidence.length;
   return `<div class="workflow-detail-head"><h3>${esc(stage.id)} ${esc(stage.name)}</h3><span>${esc(stage.phase)} · ${esc(gateLabels[stage.status])}</span></div>`+
-    `<div class="workflow-detail-grid"><section><h4>验收条件</h4><p>${esc(stage.criterion)}</p>`+
-    `<h4>前置阶段</h4><p>${stage.depends.length?stage.depends.map(esc).join('、'):'无'}</p>`+
+    `<div class="workflow-detail-grid"><section>`+
+    (stage.criterion?`<h4>验收条件</h4><p>${esc(stage.criterion)}</p>`:'')+
+    (!stage.altium||stage.depends.length?`<h4>前置阶段</h4><p>${stage.depends.length?stage.depends.map(esc).join('、'):'无'}</p>`:'')+
+    (stage.altium?`<h4>验收决定</h4><p>${esc(gateLabels[gate?.decision??'unknown'])}</p>`:'')+
     (gate?.at?`<h4>验收决定时间</h4><p>${clock(gate.at)}</p>`:'')+
     `</section><section><h4>已分配的 CLI 任务</h4>${runtimeTaskList(stage.tasks,allTasks)}</section>`+
     `<section><h4>证据</h4><p class="runtime-none">${refs?refs+' 项记录':'暂无可显示的引用'}</p>`+

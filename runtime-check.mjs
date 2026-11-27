@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
-  altiumSchema,callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
+  altiumSchema,altiumWorkflowStages,callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
   runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
 } from './src/runtime.mjs';
 
@@ -80,7 +80,10 @@ assert.doesNotMatch(collapsed,/gpt-6\.2-sol|验证实时看板|runtime-counts|�
 const altiumRun='altium-personal-'+sourceId;
 const altium={...snapshot,machine:{id:'a2a:zy-windows-01',name:'zy-windows-01'},run_id:altiumRun,source_id:'a2a:zy-windows-01:'+altiumRun,
   agents:[snapshot.agents[0],{...snapshot.agents[1],model:'gpt-6.1-sol',effort:'high',model_observed:true,response_count:3,priced_responses:2,cost_usd:1.25}],
-  tasks:snapshot.tasks.map(task=>({...task,title:task.type==='callback'?'Altium 回调':'Altium 任务',assignment:undefined})),gates:{},invocations:[]};
+  tasks:snapshot.tasks.map(task=>({...task,stage:'P9',title:task.type==='callback'?'Altium 回调':'Altium 任务',assignment:undefined})),
+  gates:{P9:{decision:'failed',at,evidence:[]}},invocations:[],
+  phases:[{id:'P9',name:'工作站界面',status:'repair_in_progress',depends:[]}],
+  responses:[{peer:'worker-03',at,usd:0.25},{peer:'governor',at,usd:0.5},{peer:'governor',at:new Date(now+1000).toISOString()}]};
 assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now,altiumSchema).status,'live');
 assert.equal(runtimeObservation({...state,snapshot:altium},null,now).status,'failed');
 const combined=runtimeFleet(snapshot,definition,altium);
@@ -91,6 +94,19 @@ const altiumRole=combined.roles.find(role=>role.altium&&role.peer==='worker-03')
 const altiumCard=runtimeRoleMarkup(altiumRole,combined,{expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}});
 assert.match(altiumCard,/TPS <b>未知<\/b>.*Cost <b>部分 \$1\.25<\/b>.*模型 <b>gpt-6\.1-sol · high · 已观测<\/b>.*Altium 任务/s);
 assert.doesNotMatch(altiumCard,/验证实时看板|调用详情/);
+const altiumStages=altiumWorkflowStages(altium,combined.tasks.filter(task=>task.cluster_id===altium.source_id));
+assert.equal(altiumStages[0].status,'repair_in_progress');
+assert.match(workflowDetail(altiumStages[0],altiumStages[0].tasks),/整改中.*验收失败.*Altium 任务/s);
+const altiumReceipts=runtimeChartSeries(combined.altiumCalls);
+const altiumRoles=combined.roles.filter(role=>role.altium);
+const altiumTracks=runtimeChartTracks(altiumReceipts,altiumRoles,'all');
+assert.equal(altiumTracks[0].points.length,1,'Altium response cost is plotted per minute');
+assert.deepEqual(runtimeUsageStats(combined.altiumCalls),{...runtimeUsageStats([]),count:3,priced:2,cost:0.75});
+assert.equal(runtimeChartTracks(altiumReceipts,altiumRoles,'worker-03')[0].points[0].cost,0.25);
+const altiumPlot=runtimeChartPlot(altiumTracks,320,{source:'altium_responses'}).markup;
+assert.match(altiumPlot,/data-axis-max="rate">未知/);
+assert.match(altiumPlot,/data-axis-label="cost">Cost.*data-axis-max="cost">\$0\.75/s);
+assert.match(altiumPlot,/data-chart-point="0" style=/,'cost points remain keyboard accessible without measured TPS');
 assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
 assert.match(markup,/CLI 回执 · 新会话用量/);
 for(const value of [worker,callback,artifact,receipt])assert.ok(!markup.includes(value));

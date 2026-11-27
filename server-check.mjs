@@ -158,7 +158,10 @@ try{
     const at=new Date().toISOString(),run='altium-personal-11111111-1111-4111-8111-111111111111';
     const snapshot={at,source_id:'a2a:zy-windows-01:'+run,run_id:run,protocol:'A2A',campaign_state:null,
       machine:{id:'a2a:zy-windows-01',name:'zy-windows-01',os:null},
-      agents:[{id:'governor',role:null,model:'gpt-6.1-sol',effort:'max',model_observed:true}],tasks:[],gates:{},invocations:[]};
+      agents:[{id:'governor',role:null,model:'gpt-6.1-sol',effort:'max',model_observed:true}],tasks:[],
+      gates:{P9:{decision:'failed',at,review_task_id:null,evidence:[]}},invocations:[],
+      phases:[{id:'P9',name:'工作站界面',status:'repair_in_progress',criterion:null,depends:[]}],
+      responses:[{peer:'governor',at,usd:0.25}]};
     const state={schema:'altium-dashboard-runtime-v1',status:'live',error:null,checked_at:at,snapshot};
     await writeFile(altiumFile,JSON.stringify(state));
     await publish(state);

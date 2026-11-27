@@ -60,7 +60,7 @@ python3 -B "$dashboard_checkout/altium_collector.py" --state "$dashboard_data/al
   --altium-state "$dashboard_data/altium-state.json"
 ```
 
-两个来源独立显示状态。Altium 角色卡上的 TPS 和费用沿用源看板按角色提供的记录，缺失计时显示「未知」，部分计价显示已计价小计。顶部的 Altium 链接打开项目进度及请求历史。总流程和用量图读取 VASP 的阶段和回执。
+两个来源独立显示状态。「总流程」按机器切换，Altium 显示源看板的阶段状态和验收决定。用量图也可以按机器、角色和时间范围切换。Altium 曲线使用可归因的 A2A 已完成响应，按分钟累计已计价费用，响应缺少匹配计时时显示 TPS「未知」。角色卡使用源看板的当前角色汇总，曲线涵盖同一机器可归因的历史响应。顶部的 Altium 链接打开项目进度及请求明细。
 
 另一个终端可用以下命令核对运行时接口的状态和来源。
 

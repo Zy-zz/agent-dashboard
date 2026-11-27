@@ -5,12 +5,15 @@ import re
 
 from runtime_collector import (
     MODEL, PEER, STATES, TYPES, UUID, InvalidSnapshot, choice, collector_parser,
-    display_text, fetch_snapshot, match, object_fields, observe, run_collector, utc_stamp,
+    display_text, entries, fetch_snapshot, match, object_fields, observe, run_collector, utc_stamp,
 )
 
 SCHEMA = "altium-dashboard-runtime-v1"
 HOST = "zy-windows-01"
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+PHASE = r"P(?:[0-9]|1[0-7])"
+PHASE_STATES = {"verified", "accepted_bounded", "repair_in_progress", "awaiting_dependency",
+                "prerequisite_unpassed", "planned", "in_progress", "failed"}
 
 
 def timestamp(value):
@@ -57,7 +60,7 @@ def task_summary(task, owner, task_id):
         title = display_text(name, 72) or display_text(first_phrase, 72)
     return {
         "id": task_id, "owner": owner,
-        "stage": match(task.get("phase"), r"P(?:[0-9]|1[0-3])"),
+        "stage": match(task.get("phase"), PHASE),
         "type": "callback" if category == "callback" else choice(task.get("task_type"), TYPES),
         "title": title,
         "state": choice(task.get("state"), STATES) or "unknown",
@@ -69,6 +72,59 @@ def task_summary(task, owner, task_id):
         "callback_peer": None,
         "artifact_ids": [],
     }
+
+
+def workflow(raw, a2a):
+    phases = {}
+    for phase in map(object_fields, entries(raw.get("phases"))):
+        phase_id = match(phase.get("id"), PHASE)
+        name = display_text(phase.get("name"), 100)
+        if phase_id and name:
+            phases[phase_id] = {
+                "id": phase_id, "name": name,
+                "status": choice(phase.get("state"), PHASE_STATES) or "unknown",
+                "criterion": display_text(phase.get("acceptance_scope"), 200),
+                "depends": phase.get("depends_on"),
+            }
+    for phase in phases.values():
+        depends = phase["depends"]
+        phase["depends"] = list(dict.fromkeys(dep for dep in depends if match(dep, PHASE) in phases
+                                             and dep != phase["id"])) if isinstance(depends, list) else []
+    gates = {}
+    for key, gate in object_fields(a2a.get("gates")).items():
+        if not match(key, PHASE):
+            continue
+        gate = object_fields(gate)
+        gates[key] = {
+            "decision": choice(gate.get("decision"), {"passed", "failed"}) or "unknown",
+            "at": timestamp(gate.get("at")),
+            "review_task_id": match(gate.get("review_task_id"), UUID),
+            "evidence": [],
+        }
+    return list(phases.values()), gates
+
+
+def response_usage(requests, agents):
+    samples = {}
+    for req in map(object_fields, requests):
+        peer = match(req.get("peer_id"), PEER)
+        response_id = match(req.get("response_id"), r"[A-Za-z0-9_-]{1,128}")
+        if (peer not in agents or not response_id or req.get("response_completed") is not True
+                or req.get("association_state") != "unique_invocation_interval"):
+            continue
+        start, end = timestamp(req.get("started_utc")), timestamp(req.get("ended_utc"))
+        output = count(req.get("output_tokens"))
+        at = end or timestamp(req.get("recorded_utc"))
+        if not at:
+            continue
+        sample = {"peer": peer, "at": at}
+        if start and end and output is not None:
+            sample.update(start=start, output_tokens=output)
+        usd = metric(req.get("estimate_usd"))
+        if usd is not None:
+            sample["usd"] = usd
+        samples.setdefault(response_id, sample)
+    return list(samples.values())
 
 
 def project(raw):
@@ -104,6 +160,7 @@ def project(raw):
             original["callback_peer"] = task["owner"]
 
     machine = object_fields(raw.get("machine"))
+    phases, gates = workflow(raw, a2a)
     run = f"altium-personal-{root}"
     return {
         "at": min(runtime_at, dashboard_at),
@@ -113,8 +170,10 @@ def project(raw):
         "protocol": "A2A",
         "agents": list(agents.values()),
         "tasks": list(tasks.values()),
-        "gates": {},
+        "gates": gates,
         "invocations": [],
+        "phases": phases,
+        "responses": response_usage(entries(a2a.get("requests")), agents),
     }
 
 

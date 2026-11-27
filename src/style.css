@@ -144,6 +144,9 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 .workflow-header h2 {font-size:1rem;font-weight:650}
 .workflow-header form {margin:0}
 .workflow-header button {font-size:1.15rem;line-height:1}
+.workflow-machines {display:flex;flex-wrap:wrap;gap:6px;padding:7px 16px;border-bottom:1px solid #45413D}
+.workflow-machines button {padding:3px 8px;border:1px solid #766957;border-radius:4px;font-size:.75rem;color:#EFE6D8}
+.workflow-machines button[aria-pressed=true] {background:#41372B;border-color:#D5BD98}
 .workflow-dialog .runtime-source {flex:none;padding:7px 16px}
 .workflow-content {display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto}
 .workflow-graph {flex-shrink:0;padding:5px 12px;background:radial-gradient(#B2A48C25 .7px,transparent .7px);background-size:18px 18px}
@@ -172,6 +175,8 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 .workflow-node.planned {background:#DDD7CE;border-style:dashed}
 .workflow-node.passed {background:var(--success-tint);border-color:var(--success-stroke)}
 .workflow-node.passed small {color:var(--success-ink)}
+.workflow-node:is(.verified,.accepted_bounded) {background:var(--success-tint);border-color:var(--success-stroke)}
+.workflow-node:is(.repair_in_progress,.prerequisite_unpassed) {background:#F3DFBC;border-color:#B7844D}
 .workflow-node.failed {background:#F4DED5;border-color:#C66D5D}
 .workflow-node.failed small {color:#8E3726}
 .workflow-node:hover,.workflow-node[aria-pressed=true] {outline:2px solid #DAC090;outline-offset:2px}
@@ -215,6 +220,8 @@ body{background:var(--bg)}.app-header{height:48px;padding:0 18px;gap:12px;backgr
 .runtime-tech-fields dd {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .runtime-live-chart .chart-readout {height:auto;min-height:37px;flex-wrap:wrap;gap:6px 12px}
 .runtime-live-chart .chart-time {white-space:normal}
+.runtime-live-chart #chart-machine {margin-left:auto;min-width:0;max-width:55%}
+.runtime-live-chart #chart-machine:not([hidden]) + #chart-range {margin-left:0;min-width:0}
 .runtime-call-head,.runtime-call-metrics {display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px}
 .runtime-call-head time {margin-left:auto;font-size:.6875rem}
 .runtime-call-metrics .runtime-tech-button {margin:0 0 0 auto}

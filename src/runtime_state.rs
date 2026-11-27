@@ -65,6 +65,33 @@ struct Snapshot {
     invocations: Vec<Invocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pricing: Option<Pricing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phases: Option<Vec<AltiumPhase>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    responses: Option<Vec<AltiumResponse>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AltiumPhase {
+    id: String,
+    name: String,
+    status: String,
+    criterion: Option<String>,
+    depends: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AltiumResponse {
+    peer: String,
+    at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usd: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -287,10 +314,11 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
     let valid_snapshot = state.snapshot.as_ref().map_or(true, |snapshot| {
         if schema == ALTIUM_SCHEMA {
             return snapshot.machine.id == "a2a:zy-windows-01"
-                && snapshot.gates.is_empty() && snapshot.invocations.is_empty();
+                && snapshot.invocations.is_empty() && snapshot.pricing.is_none();
         }
         snapshot.gates.len() == 13
             && (0..13).all(|stage| snapshot.gates.contains_key(&format!("P{stage}")))
+            && snapshot.phases.is_none() && snapshot.responses.is_none()
     });
     if state.schema != schema
         || !valid_snapshot

@@ -97,6 +97,9 @@ class CollectorCheck(unittest.TestCase):
         source = {
             "schema": 1, "generated_utc": at, "root_session_id": CONTEXT,
             "machine": {"hostname": UNSAFE, "os": "Windows Server 2022 Datacenter"},
+            "phases": [{"id": "P8", "name": "双入口", "state": "accepted_bounded"},
+                       {"id": "P9", "name": "工作站界面", "state": "repair_in_progress",
+                        "depends_on": ["P8", "P19"], "acceptance_scope": "检查工作站"}],
             "a2a": {"schema": 1, "backend": "codex-cli", "runtime_at": at.replace("Z", "1Z"),
                     "agents": [{"id": "governor", "model": "gpt-6.1-sol", "effort": "max"},
                                {"id": "worker-03", "endpoint": UNSAFE, "model": "gpt-6.1-sol",
@@ -107,8 +110,14 @@ class CollectorCheck(unittest.TestCase):
                                "name": "P9 独立复验：" + UNSAFE, "state": "completed"},
                               {"id": CALLBACK, "peer_id": "governor", "task_category": "callback",
                                "source_peer": "worker-03", "source_task_id": TASK, "name": UNSAFE}],
+                    "gates": {"P9": {"decision": "failed", "at": at, "review_task_id": TASK, "evidence": [UNSAFE]}},
                     "invocations": [UNSAFE]},
         }
+        response = {"peer_id": "worker-03", "response_id": "resp_fixture", "response_completed": True,
+                    "association_state": "unique_invocation_interval", "recorded_utc": at,
+                    "estimate_usd": 0.25, "output_tokens": 8, "rollout_path": UNSAFE}
+        source["a2a"]["requests"] = [response, response, {**response, "peer_id": "other"},
+                                      {**response, "response_id": "resp_incomplete", "response_completed": False}]
         state = collector.observe(lambda: altium.project(source), None, altium.SCHEMA)
         self.assertEqual(state["status"], "live")
         self.assertEqual(state["schema"], altium.SCHEMA)
@@ -123,6 +132,14 @@ class CollectorCheck(unittest.TestCase):
         self.assertEqual(worker["model"], "gpt-6.2-sol")
         self.assertIsNone(worker["tps"])
         self.assertEqual(worker["cost_usd"], 1.25)
+        self.assertEqual(snapshot["phases"][1]["depends"], ["P8"])
+        self.assertEqual(snapshot["gates"]["P9"]["decision"], "failed")
+        self.assertEqual(snapshot["gates"]["P9"]["evidence"], [])
+        self.assertEqual(snapshot["responses"], [{"peer": "worker-03", "at": at, "usd": 0.25}])
+        start = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
+        timed = altium.response_usage([{**response, "started_utc": start, "ended_utc": at}], {"worker-03": True})
+        self.assertEqual(timed[0]["start"], start)
+        self.assertEqual(timed[0]["output_tokens"], 8)
         self.assertNotIn(UNSAFE, json.dumps(snapshot))
         outage = collector.observe(Mock(side_effect=ConnectionError), snapshot, altium.SCHEMA)
         self.assertEqual((outage["status"], outage["snapshot"]), ("unavailable", snapshot))

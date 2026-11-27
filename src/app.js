@@ -1,6 +1,6 @@
 import {fleetScenario,scopeSummary,roleHasIssue,summary,throughput,evidence,metricSeries} from './model.mjs';
 import {layoutFleet,recentRoleCall,easeOut,blendCamera,blendLayout,zoomCameraAt,wheelCamera,edgeArrowMarker,roleEdgeRoute,rolePositionKey,readRolePositions,movedRolePosition,resetRolePositions,layoutManualRoles,movedRoleEdgeRoute} from './layout.mjs';
-import {altiumSchema,fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeIdentity,runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout} from './runtime.mjs';
+import {altiumSchema,altiumWorkflowStages,fetchRuntime,runtimeFleet,runtimeStatusMarkup,runtimeRoleMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeIdentity,runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout} from './runtime.mjs';
 
 const $=id=>document.getElementById(id);
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -15,7 +15,8 @@ const workflowDefinition=JSON.parse($('workflow-definition').textContent);
 const workflowCompact=matchMedia('(max-width: 600px)');
 let observation={status:liveMode?'loading':'demo',snapshot:null};
 let altiumObservation=altiumEnabled?{status:'loading',snapshot:null}:null;
-let fleetKey=null,altiumFleetKey=null,workflowSelection='P0',workflowGraphMarkup='',workflowDetailMarkup='';
+let fleetKey=null,altiumFleetKey=null,workflowMachine='vasp',workflowGraphMarkup='',workflowDetailMarkup='';
+const workflowSelections={vasp:'P0',altium:'P9'};
 let selected=null,showTasks=false,query='',rendering=false;
 const positionsKey='agent-dashboard-role-positions-v1';
 let manualPositions=new Map(),autoLayout=null;
@@ -26,7 +27,7 @@ const iconPaths={machine:'<rect x="3" y="3" width="18" height="13" rx="2"/><path
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]||''}</svg>`;
 const palette={lead:{accent:'#886024',line:'#C6AA78'},research:{accent:'#5D6772',line:'#B5BFC9'},build:{accent:'#35529B',line:'#8EADF1'},test:{accent:'#2E756D',line:'#7BC5B8'},verify:{accent:'#685B86',line:'#B9ADD8'},deliver:{accent:'#785574',line:'#C6A4C4'}};
 let searchOpen=false,metricsOpen=!liveMode,chartSelection=null;
-let liveSeries=[],liveChartPoints=[],liveChartPin=null,liveChartScope='all';
+let liveSeries=[],liveChartPoints=[],liveChartPin=null,liveChartScope='all',chartMachine='vasp';
 let timeSeries=liveMode?[]:metricSeries(data),chartPosition=null,chartDrag=null,chartDragFrame=null;
 
 const openTasks=new Set(),openEvidence=new Set();
@@ -436,19 +437,20 @@ function updateRuntimeChartReadout(index){
   const point=index===null?null:liveChartPoints[index];
   const scope=liveSeries.filter(sample=>liveChartScope==='all'||liveChartScope==='agents'||sample.call.peer===liveChartScope);
   const stats=point??runtimeUsageStats(scope.map(sample=>sample.call));
-  const readout=runtimeUsageReadout(stats,data.snapshot?.pricing);
+  const pricing=chartMachine==='altium'?{source:'altium_responses'}:data.snapshot?.pricing;
+  const readout=runtimeUsageReadout(stats,pricing);
   $('chart-tps').textContent=readout.rate;
   $('chart-tps').closest('.chart-key').title=readout.rateTitle;
   $('chart-cost').textContent=readout.cost;
   $('chart-cost').closest('.chart-key').title=readout.costTitle;
   $('chart-time').textContent=point?point.name+' · '+new Date(point.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):readout.coverage;
-  $('chart-time').title=point?runtimePointLabel(point,data.snapshot?.pricing):readout.coverage;
+  $('chart-time').title=point?runtimePointLabel(point,pricing):readout.coverage;
   $('chart-reset').hidden=chartSelection===null;
   document.querySelectorAll('[data-chart-point]').forEach(button=>button.setAttribute('aria-pressed',Number(button.dataset.chartPoint)===chartSelection));
 }
-function renderRuntimeLegend(){
+function renderRuntimeLegend(roles){
   const host=$('runtime-chart-legend');
-  const choices=runtimeChartChoices(data.roles.filter(role=>!role.altium));
+  const choices=runtimeChartChoices(roles);
   if(!choices.some(item=>item.id===liveChartScope)){liveChartScope='all';liveChartPin=null;}
   const signature=JSON.stringify(choices);
   if(host.dataset.choices!==signature){
@@ -459,12 +461,16 @@ function renderRuntimeLegend(){
 }
 function renderRuntimeChart(skipIfUnchanged=false){
   const range=$('chart-range').value;
-  const next=runtimeChartSeries(data.calls,range==='all'?null:Number(range),Date.parse(data.snapshot?.at));
+  const altium=chartMachine==='altium';
+  const snapshot=altium?data.altium:data.snapshot;
+  const next=runtimeChartSeries(altium?data.altiumCalls:data.calls,range==='all'?null:Number(range),Date.parse(snapshot?.at));
   if(skipIfUnchanged&&next.length===liveSeries.length&&next.every((point,i)=>point.call===liveSeries[i].call))return;
   liveSeries=next;
-  renderRuntimeLegend();
+  const roles=data.roles.filter(role=>Boolean(role.altium)===altium);
+  renderRuntimeLegend(roles);
   const host=$('time-chart');
-  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,data.roles.filter(role=>!role.altium),liveChartScope),Math.max(140,host.clientWidth),data.snapshot?.pricing);
+  const plot=runtimeChartPlot(runtimeChartTracks(liveSeries,roles,liveChartScope),Math.max(140,host.clientWidth),
+    altium?{source:'altium_responses'}:snapshot?.pricing);
   liveChartPoints=plot.points;
   const pin=liveChartPoints.findIndex(point=>point.key===liveChartPin);
   if(pin<0)liveChartPin=null;
@@ -520,9 +526,11 @@ try{const saved=JSON.parse(localStorage.getItem('agent-dashboard-chart-position'
 const from=$('chart-from'),to=$('chart-to');
 if(liveMode){
   $('metrics-dock').hidden=true;$('metrics-dock').classList.add('runtime-live-chart');
-  const chartTitle=(altiumEnabled?'VASP · ':'')+'Agent TPS 与估算 Cost';
+  const chartTitle='Agent TPS 与估算 Cost';
   $('metrics-dock').setAttribute('aria-label',chartTitle);$('metrics-dock').querySelector('h2').textContent=chartTitle;
   $('runtime-chart-legend').hidden=false;
+  $('chart-machine').hidden=!altiumEnabled;
+  $('workflow-machines').hidden=!altiumEnabled;
   $('metrics-dock').querySelector('.chart-window-icon').title='Agent 用量趋势';
   $('chart-cost').textContent='未知';$('chart-cost-unit').textContent='USD';
   $('chart-range').innerHTML='<option value="15">最近 15 分钟</option><option value="60">最近 1 小时</option><option value="all" selected>全程</option>';
@@ -547,6 +555,9 @@ function changeChartRange(){
   chartSelection=null;renderChart();positionChart();
 }
 $('chart-range').addEventListener('change',changeChartRange);from.addEventListener('change',changeChartRange);to.addEventListener('change',changeChartRange);
+$('chart-machine').addEventListener('change',event=>{
+  chartMachine=event.target.value;liveChartScope='all';changeChartRange();
+});
 const handle=$('chart-handle');
 handle.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('select,#chart-close'))return;positionChart();chartDrag={id:e.pointerId,x:e.clientX,y:e.clientY,origin:{...chartPosition}};handle.setPointerCapture(e.pointerId);$('metrics-dock').classList.add('moving');e.preventDefault();});
 handle.addEventListener('pointermove',e=>{if(!chartDrag||chartDrag.id!==e.pointerId)return;chartDrag.next={x:chartDrag.origin.x+e.clientX-chartDrag.x,y:chartDrag.origin.y+e.clientY-chartDrag.y};if(!chartDragFrame)chartDragFrame=requestAnimationFrame(()=>{chartDragFrame=null;if(chartDrag?.next)positionChart(chartDrag.next);});});
@@ -615,7 +626,7 @@ function openRuntimeTechnical(trigger){
   if(!entry)return false;
   const [kind,key]=entry;
   const item=kind==='task'||kind==='assignment'?data.tasks.find(task=>task.uiIndex===Number(key)):kind==='call'?data.calls.find(call=>call.uiIndex===Number(key)):
-    workflowStages(workflowDefinition,data.snapshot,vaspTasks()).find(stage=>stage.id===key);
+    activeWorkflow().stages.find(stage=>stage.id===key);
   if(!item)return false;
   hideIdentity();technicalTrigger=trigger;
   $('runtime-technical-title').textContent=kind==='assignment'?'派单指令':item.name??'调用技术详情';
@@ -628,18 +639,24 @@ technicalDialog.addEventListener('close',()=>{
   const focus=technicalTrigger?.isConnected?technicalTrigger:document.querySelector('#workflow-graph [aria-pressed=true]');
   focus?.focus({preventScroll:true});technicalTrigger=null;
 });
-function vaspTasks(){return data.tasks.filter(task=>task.cluster_id===data.snapshot?.source_id);}
+function activeWorkflow(){
+  const altium=workflowMachine==='altium';
+  const snapshot=altium?data.altium:data.snapshot;
+  const tasks=liveMode&&snapshot?data.tasks.filter(task=>task.cluster_id===snapshot.source_id):[];
+  return {tasks,stages:altium?altiumWorkflowStages(snapshot,tasks):workflowStages(workflowDefinition,snapshot,tasks)};
+}
 function renderWorkflow(){
-  $('workflow-source').innerHTML=runtimeStatusMarkup(observation);
-  const tasks=liveMode?vaspTasks():[];
-  const stages=workflowStages(workflowDefinition,data.snapshot,tasks);
-  const graphMarkup=workflowDiagram(stages,workflowSelection,workflowCompact.matches?3:5);
+  const source=workflowMachine==='altium'?altiumObservation:observation;
+  $('workflow-source').innerHTML=runtimeStatusMarkup(source,source.snapshot?.machine.name);
+  const {stages,tasks}=activeWorkflow();
+  const selectedStage=stages.find(stage=>stage.id===workflowSelections[workflowMachine])??stages[0];
+  const graphMarkup=selectedStage?workflowDiagram(stages,selectedStage.id,workflowCompact.matches?3:5):'<p class="workflow-empty">等待 Altium 阶段数据</p>';
   if(graphMarkup!==workflowGraphMarkup){
     const focusStage=document.activeElement?.dataset.workflowStage;
     workflowGraph.innerHTML=graphMarkup;workflowGraphMarkup=graphMarkup;
     if(focusStage)workflowGraph.querySelector(`[data-workflow-stage="${focusStage}"]`)?.focus({preventScroll:true});
   }
-  const detailMarkup=workflowDetail(stages.find(stage=>stage.id===workflowSelection),tasks);
+  const detailMarkup=workflowDetail(selectedStage,tasks);
   if(detailMarkup!==workflowDetailMarkup){workflowPane.innerHTML=detailMarkup;workflowDetailMarkup=detailMarkup;}
   if(idTooltipTrigger&&!idTooltipTrigger.isConnected)hideIdentity();
 }
@@ -648,9 +665,16 @@ $('open-workflow').addEventListener('click',()=>{
   workflowGraph.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
 });
 workflowDialog.addEventListener('close',()=>{$('open-workflow').setAttribute('aria-expanded','false');$('open-workflow').focus();});
+$('workflow-machines').addEventListener('click',event=>{
+  const button=event.target.closest('[data-workflow-machine]');
+  if(!button||button.dataset.workflowMachine===workflowMachine)return;
+  workflowMachine=button.dataset.workflowMachine;
+  $('workflow-machines').querySelectorAll('button').forEach(item=>item.setAttribute('aria-pressed',item===button));
+  workflowPane.scrollTop=0;workflowGraph.parentElement.scrollTop=0;renderWorkflow();
+});
 workflowGraph.addEventListener('click',event=>{
   const selection=event.target.closest('[data-workflow-stage]')?.dataset.workflowStage;
-  if(selection){workflowSelection=selection;workflowPane.scrollTop=0;renderWorkflow();}
+  if(selection){workflowSelections[workflowMachine]=selection;workflowPane.scrollTop=0;renderWorkflow();}
 });
 workflowCompact.addEventListener('change',()=>{if(workflowDialog.open)renderWorkflow();});
 
@@ -674,8 +698,9 @@ function applyRuntimeObservation(){
     if(snapshot?.source_id!==data.sourceId){selected=null;pending=data.sourceId?null:'fit';savedCamera=null;}
     if(altium?.source_id!==data.altium?.source_id&&!selected)pending='fit';
     data=runtimeFleet(snapshot,workflowDefinition,altium);fleetKey=key;altiumFleetKey=altiumKey;render();
-  }else if(observation.status==='live'&&Date.parse(snapshot?.at)>Date.parse(data.snapshot?.at)){
-    data.snapshot=snapshot;
+  }else if(observation.status==='live'&&Date.parse(snapshot?.at)>Date.parse(data.snapshot?.at)||
+    altiumObservation?.status==='live'&&Date.parse(altium?.at)>Date.parse(data.altium?.at)){
+    data.snapshot=snapshot;data.altium=altium;
     if(metricsOpen&&$('chart-range').value!=='all')renderRuntimeChart(true);
   }
   updateRuntime();

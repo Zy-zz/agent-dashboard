@@ -187,7 +187,7 @@ const ctx=createContext({document:Object.assign(ownEvents,{querySelectorAll:sele
   data:tinyFleet,graph:baseLayout,autoLayout:baseLayout,camera:{...initialCamera},cameraTarget:null,cameraFrame:null,
   pending:null,savedCamera:null,layoutFrame:null,layoutAnimation:null,drag:null,rendering:false,ignoreClick:false,selected:null,renameRole:null,
   fleetKey:null,altiumFleetKey:null,altiumObservation:null,workflowDefinition:[],observation:{snapshot:{source_id:'source-a',at:'fixture'}},liveMode:true,showTasks:false,
-  metricsOpen:false,chartSelection:null,liveSeries:[],liveChartPoints:[],liveChartPin:null,liveChartScope:'all',
+  metricsOpen:false,chartSelection:null,liveSeries:[],liveChartPoints:[],liveChartPin:null,liveChartScope:'all',chartMachine:'vasp',
   runtimeChartSeries,runtimeChartChoices,runtimeChartTracks,runtimeChartPlot,runtimePointLabel,runtimeUsageStats,runtimeUsageReadout,bindChartPoints(){},h:String,
   openTasks:new Set(),openEvidence:new Set(),manualPositions:new Map(),positionsKey:'test-only',
   localStorage:{setItem:(_key,value)=>{stored=value;}},
