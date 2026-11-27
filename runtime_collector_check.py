@@ -525,6 +525,34 @@ class CollectorCheck(unittest.TestCase):
             self.assertEqual(json.loads(target.read_bytes()), unavailable)
             self.assertEqual(list(Path(directory).iterdir()), [target])
 
+    def test_codex_weekly_quota_extraction_and_cache(self):
+        import codex_quota
+        prolite = codex_quota.extract_weekly_quota({
+            "primary": {"used_percent": 57.0, "window_minutes": 10080, "resets_at": 1796223454},
+            "secondary": None,
+            "plan_type": "prolite",
+        }, "2026-11-27T06:16:08.151Z")
+        self.assertEqual(prolite["used_percent"], 57.0)
+        self.assertEqual(prolite["remaining_percent"], 43.0)
+        self.assertEqual(prolite["window_minutes"], 10080)
+        self.assertEqual(prolite["plan_type"], "prolite")
+        self.assertTrue(prolite["resets_at"].endswith("Z"))
+
+        dual = codex_quota.extract_weekly_quota({
+            "primary": {"used_percent": 80.0, "window_minutes": 300, "resets_at": 1796000000},
+            "secondary": {"used_percent": 14.0, "window_minutes": 10080, "resets_at": 1796287184},
+            "plan_type": "plus",
+        })
+        self.assertEqual(dual["remaining_percent"], 86.0)
+        self.assertEqual(dual["window_minutes"], 10080)
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+            qfile = Path(directory) / "quota.json"
+            codex_quota.publish_quota_cache(qfile, {"zy-windows-02": dual})
+            with patch.object(collector, "fetch_snapshot", return_value=synthetic_snapshot()):
+                state = collector.collect(WORKFLOW, codex_quota_file=qfile)
+            self.assertEqual(state["snapshot"]["codex_weekly"]["remaining_percent"], 86.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,22 @@ struct Snapshot {
     responses: Option<Vec<AltiumResponse>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<Vec<WorkflowStage>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codex_weekly: Option<CodexWeeklyQuota>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CodexWeeklyQuota {
+    used_percent: f64,
+    remaining_percent: f64,
+    window_minutes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resets_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_type: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -355,6 +371,18 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
     }
     if let Some(snapshot) = &mut state.snapshot {
         validate_pricing(snapshot);
+        snapshot.codex_weekly = snapshot.codex_weekly.take().filter(|q| {
+            q.used_percent.is_finite()
+                && (0.0..=100.0).contains(&q.used_percent)
+                && q.remaining_percent.is_finite()
+                && (0.0..=100.0).contains(&q.remaining_percent)
+                && (1..=525_600).contains(&q.window_minutes)
+                && q.plan_type.as_deref().map_or(true, |p| {
+                    !p.is_empty()
+                        && p.len() <= 24
+                        && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                })
+        });
         for task in &mut snapshot.tasks {
             task.title = task.title.take().filter(|value| safe_task_text(value, 72));
             task.summary = task.summary.take().filter(|value| safe_task_text(value, 200));

@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota
 from runtime_collector import (
     CONTROL_TEXT, DISPLAY_LIMITS, KNOWN_SECRET, MODEL, PEER, STATES, TYPES, USAGE, UUID,
     InvalidSnapshot, attributed_call, bounded_subsets, choice, collector_parser, display_text,
@@ -159,11 +160,15 @@ def main():
     default_prices = Path.home() / "Library" / "Caches" / "local.zy.flowline" / "prices.plist"
     parser = collector_parser(__doc__)
     parser.add_argument("--flowline-prices", type=Path, default=default_prices if default_prices.is_file() else None)
+    parser.add_argument("--codex-quota", type=Path, default=DEFAULT_QUOTA_FILE)
     args = parser.parse_args()
-    return run_collector(parser, args, lambda previous: observe(
-        lambda: project(fetch_snapshot(47930, "/dashboard"), read_flowline_prices(args.flowline_prices)),
-        previous, SCHEMA,
-    ))
+    def _load():
+        snap = project(fetch_snapshot(47930, "/dashboard"), read_flowline_prices(args.flowline_prices))
+        quota = read_cached_quota(args.codex_quota, NAME)
+        if quota is not None:
+            snap["codex_weekly"] = quota
+        return snap
+    return run_collector(parser, args, lambda previous: observe(_load, previous, SCHEMA))
 
 
 if __name__ == "__main__":

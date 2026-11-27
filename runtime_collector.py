@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota
+
 SCHEMA = "vasp-dashboard-runtime-v1"
 POLL_SECONDS = 5
 STALE_SECONDS = 30
@@ -573,7 +575,7 @@ def observe(load_snapshot, previous, schema=SCHEMA, stale_seconds=STALE_SECONDS)
     return {"schema": schema, "status": status, "error": error, "checked_at": utc_now(), "snapshot": snapshot}
 
 
-def collect(workflow, previous=None, flowline_prices=None):
+def collect(workflow, previous=None, flowline_prices=None, codex_quota_file=None):
     state = observe(lambda: project(fetch_snapshot(), workflow), previous)
     snapshot = state["snapshot"]
     if snapshot is not None:
@@ -584,6 +586,11 @@ def collect(workflow, previous=None, flowline_prices=None):
             snapshot["invocations"] = calls
             if price_table is not None:
                 snapshot["pricing"] = project_estimates(calls, price_table)
+        quota = read_cached_quota(codex_quota_file, snapshot["machine"]["name"])
+        if quota is not None or "codex_weekly" in snapshot:
+            snapshot = {key: value for key, value in snapshot.items() if key != "codex_weekly"}
+            if quota is not None:
+                snapshot["codex_weekly"] = quota
     return {**state, "snapshot": snapshot}
 
 
@@ -634,9 +641,10 @@ def collector_parser(description):
 def main():
     parser = collector_parser(__doc__)
     parser.add_argument("--flowline-prices", type=Path, metavar="FILE", help="read-only local Flowline price plist")
+    parser.add_argument("--codex-quota", type=Path, default=DEFAULT_QUOTA_FILE, metavar="FILE", help="optional Codex weekly quota cache JSON")
     args = parser.parse_args()
     workflow = json.loads(WORKFLOW.read_text(encoding="utf-8"))
-    return run_collector(parser, args, lambda previous: collect(workflow, previous, args.flowline_prices))
+    return run_collector(parser, args, lambda previous: collect(workflow, previous, args.flowline_prices, args.codex_quota))
 
 
 if __name__ == "__main__":

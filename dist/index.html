@@ -457,6 +457,81 @@ button { cursor: pointer; }
   padding: 0 8px;
 }
 
+/* Codex Weekly Quota indicators */
+.rail-quota {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.quota-bar {
+  width: 28px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.quota-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--ok);
+  transition: width 220ms var(--ease-out);
+}
+.quota-bar-fill.warn { background: var(--warn); }
+.quota-bar-fill.danger { background: var(--danger); }
+.quota-pct { font-variant-numeric: tabular-nums; font-weight: 500; }
+.quota-pct.ok { color: #6ee7b7; }
+.quota-pct.warn { color: #fbbf24; }
+.quota-pct.danger { color: #fca5a5; }
+.cluster-quota-bar {
+  width: 38px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-left: auto;
+  margin-top: 2px;
+}
+.quota-section {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border-faint);
+}
+.quota-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.quota-section-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.quota-section-meta {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
 /* ================= MAIN SPLIT BODY ================= */
 .workspace-body {
   flex: 1;
@@ -693,7 +768,7 @@ button { cursor: pointer; }
   text-overflow: ellipsis;
   margin-top: 1px;
 }
-.cluster-stats { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+.cluster-stats { display: flex; align-items: center; gap: 11px; flex-shrink: 0; }
 .cluster-stat { text-align: right; font-family: var(--font-mono); }
 .cluster-stat .val { font-size: 12px; font-weight: 500; color: var(--text-primary); }
 .cluster-stat .lbl { font-size: 9.5px; color: var(--text-muted); letter-spacing: 0.03em; }
@@ -718,8 +793,10 @@ button { cursor: pointer; }
 .edge-dispatch { stroke: rgba(255, 255, 255, 0.13); stroke-width: 1.4; }
 .edge-dispatch.active { stroke: rgba(56, 189, 248, 0.44); stroke-width: 1.6; }
 .edge-dispatch.highlighted { stroke: var(--accent); stroke-width: 2; }
+.edge-dispatch.selected { stroke: #38bdf8; stroke-width: 2.3; filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.45)); }
 .edge-callback { stroke: rgba(255, 255, 255, 0.08); stroke-width: 1.15; stroke-dasharray: 3 4; }
 .edge-callback.highlighted { stroke: rgba(255, 255, 255, 0.42); stroke-width: 1.5; }
+.edge-callback.selected { stroke: rgba(125, 211, 252, 0.72); stroke-width: 1.7; }
 .edge-dep { stroke: rgba(229, 169, 76, 0.35); stroke-width: 1.25; stroke-dasharray: 2 4; }
 .edge-dimmed { opacity: 0.12 !important; }
 
@@ -760,6 +837,12 @@ button { cursor: pointer; }
   border-color: var(--accent-border);
   color: var(--text-primary);
   background: #141923;
+}
+.edge-badge.selected {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.18);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.14);
 }
 .edge-badge.dimmed { opacity: 0.16; }
 
@@ -2717,6 +2800,20 @@ const shortTime = iso => {
   if (!iso || !Number.isFinite(Date.parse(iso))) return '—';
   return new Intl.DateTimeFormat('zh-CN', {hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso));
 };
+const shortDateTime = iso => {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return '未知';
+  return new Intl.DateTimeFormat('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso));
+};
+const quotaTone = q => !q || !Number.isFinite(q.remaining_percent) ? '' : q.remaining_percent < 15 ? 'danger' : q.remaining_percent < 40 ? 'warn' : 'ok';
+const quotaPctText = q => !q || !Number.isFinite(q.remaining_percent) ? '—' : (Number.isInteger(q.remaining_percent) ? q.remaining_percent.toFixed(0) : q.remaining_percent.toFixed(1)) + '%';
+const quotaTooltip = q => {
+  if (!q || !Number.isFinite(q.remaining_percent)) return 'Codex Weekly 余额未知';
+  const used = Number.isFinite(q.used_percent) ? (Number.isInteger(q.used_percent) ? q.used_percent.toFixed(0) : q.used_percent.toFixed(1)) + '%' : '未知';
+  return `Codex Weekly 剩余 ${quotaPctText(q)}（已用 ${used}）`
+    + (q.plan_type ? ` · ${q.plan_type}` : '')
+    + (q.resets_at ? ` · 重置 ${shortDateTime(q.resets_at)}` : '')
+    + (q.observed_at ? ` · 观测 ${shortTime(q.observed_at)}` : '');
+};
 const peerColors = {governor:'#d4a359','worker-01':'#5eb1ef','worker-02':'#58c29a','worker-03':'#9b8ce8','worker-04':'#d87fa3'};
 const statusZh = s => ({running:'运行中',working:'运行中',completed:'已完成',failed:'失败',blocked:'受阻',submitted:'已提交',waiting:'等待中',idle:'空闲',queued:'待开始',canceled:'已取消'}[s] || '未知');
 const gateZh = s => ({passed:'已验收',verified:'已验证',accepted_bounded:'限定验收',failed:'验收失败',repair_in_progress:'整改中',in_progress:'推进中',active:'当前推进',awaiting_dependency:'等待前置',prerequisite_unpassed:'前置未过',unknown:'待验收',planned:'计划中'}[s] || s);
@@ -2725,7 +2822,7 @@ const roleZh = b => ({coordination:'统筹调度',discovery:'原版取证','scie
 const ui = {
   scope: 'all',
   view: 'topology',
-  selectedType: 'agent',
+  selectedType: null,
   selectedId: null,
   inspectorTab: 'tasks',
   inspectorOpen: true,
@@ -2801,6 +2898,7 @@ function buildLiveMachines() {
         sourceTime: '—', collectTime: shortTime(sp.obs?.checked_at), link: sp.link,
         stages: [], currentStage: '—', acceptedStages: 0, totalStages: 0,
         tasksDone: 0, tasksTotal: 0, tps: null, cost: null, costPartial: false, coverage: '0/0',
+        codexWeekly: null,
         alerts: 0, roles: [], calls: [], pricing: null, nowMs: Date.now(),
       });
       continue;
@@ -2912,6 +3010,7 @@ function buildLiveMachines() {
       coverage: readout.coverage,
       rateTitle: readout.rateTitle,
       costTitle: readout.costTitle,
+      codexWeekly: snap.codex_weekly || null,
       alerts,
       roles,
       calls: mCalls,
@@ -2990,6 +3089,7 @@ function buildDemoMachines() {
       cost: sc.cost,
       costPartial: sc.unknownCost > 0,
       coverage: `${sc.priced}/${sc.calls} 调用`,
+      codexWeekly: {used_percent: idx === 0 ? 14 : idx === 1 ? 57 : 3, remaining_percent: idx === 0 ? 86 : idx === 1 ? 43 : 97, window_minutes: 10080, plan_type: 'prolite'},
       alerts: roles.filter(roleHasIssue).length,
       roles,
       calls: [],
@@ -3012,11 +3112,17 @@ function ensureSelection(machines) {
   if (ui.scope !== 'all' && !machines.some(m => m.key === ui.scope)) {
     ui.scope = 'all';
   }
-  if (!ui.selectedId) {
-    const firstM = machines[0];
-    const primary = firstM.roles.find(r => r.state === 'running') || firstM.roles[0];
-    if (primary) { ui.selectedType = 'agent'; ui.selectedId = primary.id; }
-    else { ui.selectedType = 'cluster'; ui.selectedId = firstM.key; }
+  if (ui.selectedType && ui.selectedId) {
+    const valid = ui.selectedType === 'cluster'
+      ? machines.some(m => m.key === ui.selectedId)
+      : ui.selectedType === 'agent'
+        ? machines.some(m => m.roles.some(r => r.id === ui.selectedId))
+        : ui.selectedType === 'stage'
+          ? (() => { const [mk, sid] = String(ui.selectedId).split(':'); return machines.some(m => m.key === mk && m.stages.some(s => s.id === sid)); })()
+          : ui.selectedType === 'edge'
+            ? (() => { const [mk, rel] = String(ui.selectedId).split(':'); const [, to] = (rel || '').split('->'); return machines.some(m => m.key === mk && m.roles.some(r => r.peer === to)); })()
+            : false;
+    if (!valid) { ui.selectedType = null; ui.selectedId = null; }
   }
 }
 
@@ -3062,6 +3168,7 @@ function renderTopbar(machines) {
       <div class="kpi-item hide-md"><span class="kpi-label">任务</span><span class="kpi-val">${m.tasksDone}/${m.tasksTotal}</span></div>
       <div class="kpi-item"><span class="kpi-label">TPS</span><span class="kpi-val">${m.tps !== null ? m.tps.toFixed(1) : '未知'}</span></div>
       <div class="kpi-item" title="${h(m.costTitle || '')}"><span class="kpi-label">Cost</span><span class="kpi-val">${fmtUsd(m.cost)}</span></div>
+      ${m.codexWeekly ? `<div class="kpi-item" title="${h(quotaTooltip(m.codexWeekly))}"><span class="kpi-label">Weekly</span><span class="kpi-val quota-pct ${quotaTone(m.codexWeekly)}">${h(quotaPctText(m.codexWeekly))}</span></div>` : ''}
     `;
   }
 
@@ -3093,12 +3200,20 @@ function renderStageRail(machines) {
       </button>`;
     }).join('') : `<span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-dim)">${h(m.os)}</span>`;
     const title = isFocused ? `点击取消聚焦 ${m.host}` : `点击聚焦 ${m.host}`;
+    const q = m.codexWeekly;
+    const qTone = quotaTone(q);
+    const quotaHtml = q ? `<span class="rail-quota" title="${h(quotaTooltip(q))}">
+      <span style="color:var(--text-muted)">W</span>
+      <span class="quota-bar"><span class="quota-bar-fill ${qTone}" style="width:${q.remaining_percent.toFixed(0)}%"></span></span>
+      <span class="quota-pct ${qTone}">${h(quotaPctText(q))}</span>
+    </span>` : '';
     return `<div class="stage-rail-row ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-rail-machine="${h(m.key)}" title="${h(title)}">
       <button class="rail-meta" type="button" data-rail-machine="${h(m.key)}" title="${h(title)}">
         <span class="rail-meta-left"><span class="rail-dot ${dotCls}"></span><span class="rail-cluster-name">${h(m.label)}</span></span>
         <span class="rail-progress">${m.acceptedStages}/${m.totalStages}</span>
       </button>
       <div class="rail-track">${trackHtml}</div>
+      ${quotaHtml}
     </div>`;
   }).join('');
 }
@@ -3252,6 +3367,11 @@ function renderTopology(machines) {
           <div class="cluster-stat"><div class="val">${m.tasksDone}/${m.tasksTotal}</div><div class="lbl">TASKS</div></div>
           <div class="cluster-stat"><div class="val">${m.tps !== null ? m.tps.toFixed(1) : '—'}</div><div class="lbl">TPS</div></div>
           <div class="cluster-stat" title="${h(m.costTitle || '')}"><div class="val">${fmtUsd(m.cost)}</div><div class="lbl">COST</div></div>
+          <div class="cluster-stat" title="${h(quotaTooltip(m.codexWeekly))}">
+            <div class="val ${m.codexWeekly ? 'quota-pct ' + quotaTone(m.codexWeekly) : ''}">${m.codexWeekly ? h(quotaPctText(m.codexWeekly)) : '—'}</div>
+            <div class="lbl">WEEKLY</div>
+            ${m.codexWeekly ? `<div class="cluster-quota-bar"><div class="quota-bar-fill ${quotaTone(m.codexWeekly)}" style="width:${m.codexWeekly.remaining_percent.toFixed(0)}%"></div></div>` : ''}
+          </div>
         </div>
       </div>
     </div>`;
@@ -3268,16 +3388,17 @@ function renderTopology(machines) {
     const isSel = ui.selectedType === 'edge' && ui.selectedId === e.id;
     const dim = !related && ui.hoverAgentId ? 'edge-dimmed' : '';
     const hi = (ui.hoverAgentId && related) || isSel ? 'highlighted' : '';
+    const selCls = isSel ? 'selected' : '';
     if (ui.layers.dispatch) {
-      svgHtml += `<path class="edge-path edge-dispatch ${e.active ? 'active' : ''} ${hi} ${dim}" d="${e.dDispatch}"/>`;
+      svgHtml += `<path class="edge-path edge-dispatch ${e.active ? 'active' : ''} ${hi} ${selCls} ${dim}" d="${e.dDispatch}"/>`;
       if (e.active) svgHtml += `<path class="edge-pulse ${dim}" d="${e.dDispatch}"/>`;
       svgHtml += `<path class="edge-hit" data-edge="${h(e.id)}" d="${e.dDispatch}"/>`;
     }
     if (ui.layers.callback) {
-      svgHtml += `<path class="edge-path edge-callback ${hi} ${dim}" d="${e.dCallback}"/>`;
+      svgHtml += `<path class="edge-path edge-callback ${hi} ${selCls} ${dim}" d="${e.dCallback}"/>`;
     }
     if ((ui.layers.dispatch || ui.layers.callback) && (e.dispatches || e.callbacks)) {
-      badgesHtml += `<button class="edge-badge ${hi} ${dim}" type="button" data-edge="${h(e.id)}" style="left:${e.bx}px;top:${e.by}px" title="派单 ${e.dispatches} · 回调 ${e.callbacks}">${e.dispatches} / ${e.callbacks}</button>`;
+      badgesHtml += `<button class="edge-badge ${hi} ${selCls} ${dim}" type="button" data-edge="${h(e.id)}" style="left:${e.bx}px;top:${e.by}px" title="${isSel ? '再次点击取消选中连线' : '派单 ' + e.dispatches + ' · 回调 ' + e.callbacks}">${e.dispatches} / ${e.callbacks}</button>`;
     }
   });
   svg.innerHTML = svgHtml;
@@ -3572,11 +3693,54 @@ function renderInspector(machines) {
   el.classList.toggle('collapsed', !ui.inspectorOpen);
   if (!ui.inspectorOpen) return;
 
+  if (!ui.selectedType || !ui.selectedId) {
+    el.innerHTML = `
+      <div class="insp-header">
+        <div>
+          <div class="insp-breadcrumb"><span>WORKBENCH</span><span>/</span><span>未选中对象</span></div>
+          <div class="insp-title-row"><span class="insp-title">多机运行总览</span></div>
+        </div>
+        <button class="insp-close" type="button" id="close-insp" aria-label="关闭检查器">✕</button>
+      </div>
+      <div class="insp-scroll">
+        <div class="criterion-box" style="margin-bottom:12px">点击画布中的机器、节点、连线或阶段查看详情；再次点击当前选中项可取消选择。</div>
+        <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px">在线机器 (${machines.length}) · Codex Weekly 余额</div>
+        ${machines.map(m => {
+          const q = m.codexWeekly;
+          const qTone = quotaTone(q);
+          return `<div class="task-item" style="cursor:pointer" data-focus-cluster="${h(m.key)}">
+            <div class="task-item-top">
+              <span class="mono" style="font-weight:600;font-size:12px">${h(m.name)}</span>
+              <span class="proto-badge">${h(m.currentStage)} · ${m.acceptedStages}/${m.totalStages}</span>
+            </div>
+            <div class="task-meta-row" style="justify-content:space-between;margin-top:5px">
+              <span>${h(m.host)}</span>
+              <span>TPS ${m.tps !== null ? m.tps.toFixed(1) : '—'} · ${fmtUsd(m.cost)}</span>
+            </div>
+            ${q ? `<div style="margin-top:8px" title="${h(quotaTooltip(q))}">
+              <div class="quota-section-head" style="margin-bottom:4px;font-size:10.5px">
+                <span>Codex Weekly 余额</span>
+                <span class="mono quota-pct ${qTone}">剩余 ${h(quotaPctText(q))}</span>
+              </div>
+              <div class="quota-section-bar" style="height:4px"><div class="quota-bar-fill ${qTone}" style="width:${q.remaining_percent.toFixed(0)}%"></div></div>
+              <div class="quota-section-meta" style="margin-top:4px;font-size:10px">
+                <span>已用 ${Number.isFinite(q.used_percent) ? q.used_percent.toFixed(0) + '%' : '—'}</span>
+                <span>${q.resets_at ? '重置 ' + h(shortDateTime(q.resets_at)) : ''}</span>
+              </div>
+            </div>` : `<div class="task-meta-row" style="margin-top:6px"><span>Codex Weekly 余额未知</span></div>`}
+          </div>`;
+        }).join('')}
+      </div>`;
+    return;
+  }
+
   if (ui.selectedType === 'cluster') {
     const m = machines.find(x => x.key === ui.selectedId) || machines[0];
     if (!m) return;
     const running = m.roles.filter(r => r.state === 'running').length;
     const isClusterFocused = focusedMachineKey(machines) === m.key;
+    const q = m.codexWeekly;
+    const qTone = quotaTone(q);
     el.innerHTML = `
       <div class="insp-header">
         <div>
@@ -3597,6 +3761,17 @@ function renderInspector(machines) {
         <div class="insp-kpi-box"><div class="lbl">TPS</div><div class="val">${m.tps !== null ? m.tps.toFixed(1) : '未知'}</div><div class="sub">${running} 运行中</div></div>
         <div class="insp-kpi-box" title="${h(m.costTitle || '')}"><div class="lbl">Est. Cost</div><div class="val">${fmtUsd(m.cost)}</div><div class="sub">${h(m.coverage)}</div></div>
       </div>
+      ${q ? `<div class="quota-section" title="${h(quotaTooltip(q))}">
+        <div class="quota-section-head">
+          <span>Codex Weekly 余额 ${q.plan_type ? `<span class="proto-badge" style="margin-left:4px">${h(q.plan_type)}</span>` : ''}</span>
+          <span class="mono quota-pct ${qTone}">剩余 ${h(quotaPctText(q))}</span>
+        </div>
+        <div class="quota-section-bar"><div class="quota-bar-fill ${qTone}" style="width:${q.remaining_percent.toFixed(0)}%"></div></div>
+        <div class="quota-section-meta">
+          <span>已用 ${Number.isFinite(q.used_percent) ? q.used_percent.toFixed(0) + '%' : '—'} · 观测 ${h(shortTime(q.observed_at))}</span>
+          <span>${q.resets_at ? '重置 ' + h(shortDateTime(q.resets_at)) : ''}</span>
+        </div>
+      </div>` : ''}
       <div class="insp-scroll">
         <div style="display:flex;gap:8px;margin-bottom:12px">
           <button class="mini-btn primary" type="button" style="flex:1;justify-content:center;height:28px" data-enter-scope="${h(m.key)}">${ui.scope === m.key ? '返回全部集群' : '放大单机拓扑视图 →'}</button>
@@ -3852,14 +4027,30 @@ function syncInspectorToMachine(machines, key, preferOverview = false) {
   }
 }
 
-function clearFocus({zone = 'canvas', shouldFit = false} = {}) {
+function clearFocus({zone = 'canvas', shouldFit = false, clearSelection = true} = {}) {
   const machines = getMachines();
   const wasSingle = ui.scope !== 'all';
   ui.scope = 'all';
   ui.dockMachine = machines.length > 1 ? 'all' : (machines[0]?.key || null);
   ui.dockPeer = 'all';
+  if (clearSelection) {
+    ui.selectedType = null;
+    ui.selectedId = null;
+  }
   ui.activeZone = zone;
   renderAll(shouldFit || wasSingle);
+}
+
+function clearSelectionOnly(zone = 'canvas') {
+  const machines = getMachines();
+  ui.selectedType = null;
+  ui.selectedId = null;
+  if (ui.scope === 'all' && machines.length > 1) {
+    ui.dockMachine = 'all';
+    ui.dockPeer = 'all';
+  }
+  ui.activeZone = zone;
+  renderAll();
 }
 
 function focusMachine(key, {syncScope = false, preferOverview = false, zone = 'canvas', shouldFit = false, toggle = false} = {}) {
@@ -3962,10 +4153,16 @@ document.addEventListener('click', e => {
 
   const stageEl = e.target.closest('[data-stage]');
   if (stageEl) {
+    const stageKey = stageEl.dataset.stage;
+    const zone = e.target.closest('#stage-rail') ? 'rail' : 'canvas';
+    if (ui.selectedType === 'stage' && ui.selectedId === stageKey) {
+      clearSelectionOnly(zone);
+      return;
+    }
     ui.selectedType = 'stage';
-    ui.selectedId = stageEl.dataset.stage;
-    ui.dockMachine = stageEl.dataset.stage.split(':')[0];
-    ui.activeZone = e.target.closest('#stage-rail') ? 'rail' : 'canvas';
+    ui.selectedId = stageKey;
+    ui.dockMachine = stageKey.split(':')[0];
+    ui.activeZone = zone;
     ui.inspectorOpen = true;
     renderAll();
     return;
@@ -4013,9 +4210,14 @@ document.addEventListener('click', e => {
 
   const edgeEl = e.target.closest('[data-edge]');
   if (edgeEl) {
+    const edgeKey = edgeEl.dataset.edge;
+    if (ui.selectedType === 'edge' && ui.selectedId === edgeKey) {
+      clearSelectionOnly('canvas');
+      return;
+    }
     ui.selectedType = 'edge';
-    ui.selectedId = edgeEl.dataset.edge;
-    ui.dockMachine = edgeEl.dataset.edge.split(':')[0];
+    ui.selectedId = edgeKey;
+    ui.dockMachine = edgeKey.split(':')[0];
     ui.activeZone = 'canvas';
     ui.inspectorOpen = true;
     renderAll();
@@ -4027,11 +4229,16 @@ document.addEventListener('click', e => {
     const machines = getMachines();
     const role = machines.flatMap(m => m.roles).find(r => r.id === agentEl.dataset.agent);
     if (role) {
+      const zone = e.target.closest('#inspector') ? 'inspector' : 'canvas';
+      if (ui.selectedType === 'agent' && ui.selectedId === role.id) {
+        clearSelectionOnly(zone);
+        return;
+      }
       ui.selectedType = 'agent';
       ui.selectedId = role.id;
       ui.dockMachine = role.machineKey;
       if (ui.dockPeer !== 'all' && ui.dockPeer !== 'agents') ui.dockPeer = role.peer;
-      ui.activeZone = e.target.closest('#inspector') ? 'inspector' : 'canvas';
+      ui.activeZone = zone;
       ui.inspectorOpen = true;
       renderAll();
     }
@@ -4166,7 +4373,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); openCmd(); }
   else if (e.key === 'Escape') {
     if (!$('#cmd-modal').hidden || !$('#tech-modal').hidden) { closeCmd(); $('#tech-modal').hidden = true; }
-    else if (focusedMachineKey(getMachines())) { clearFocus({zone: 'canvas'}); }
+    else if (ui.selectedId || focusedMachineKey(getMachines())) { clearFocus({zone: 'canvas'}); }
   }
   else if (e.key.toLowerCase() === 'f' && document.activeElement.tagName !== 'INPUT') fitCanvas();
 });

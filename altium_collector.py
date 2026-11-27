@@ -4,6 +4,7 @@ import math
 import re
 from pathlib import Path
 
+from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota
 from runtime_collector import (
     MODEL, PEER, STATES, TYPES, UUID, InvalidSnapshot, choice, collector_parser,
     display_text, entries, fetch_snapshot, match, object_fields, observe,
@@ -265,14 +266,18 @@ def project(raw, price_table=None):
 def main():
     parser = collector_parser(__doc__)
     parser.add_argument("--flowline-prices", type=Path)
+    parser.add_argument("--codex-quota", type=Path, default=DEFAULT_QUOTA_FILE)
     parser.add_argument("--port", type=int, default=18765)
     args = parser.parse_args()
-    return run_collector(parser, args, lambda previous: observe(
-        lambda: project(fetch_snapshot(args.port, "/api/dashboard", timeout=65,
-                                       headers={"Host": "127.0.0.1:8765"}),
-                        read_flowline_prices(args.flowline_prices)),
-        previous, SCHEMA, STALE_SECONDS,
-    ))
+    def _load():
+        snap = project(fetch_snapshot(args.port, "/api/dashboard", timeout=65,
+                                      headers={"Host": "127.0.0.1:8765"}),
+                       read_flowline_prices(args.flowline_prices))
+        quota = read_cached_quota(args.codex_quota, HOST)
+        if quota is not None:
+            snap["codex_weekly"] = quota
+        return snap
+    return run_collector(parser, args, lambda previous: observe(_load, previous, SCHEMA, STALE_SECONDS))
 
 
 if __name__ == "__main__":
