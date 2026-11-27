@@ -33,6 +33,21 @@ const quotaTooltip = q => {
     + (q.resets_at ? ` · 重置 ${shortDateTime(q.resets_at)}` : '')
     + (q.observed_at ? ` · 观测 ${shortTime(q.observed_at)}` : '');
 };
+const quotaColor = q => !q || !Number.isFinite(q.remaining_percent) ? 'rgba(255,255,255,0.22)' : q.remaining_percent < 15 ? '#f87171' : q.remaining_percent < 40 ? '#f59e0b' : '#34d399';
+function quotaRingSvg(q, size = 34, stroke = 3.2) {
+  const vb = 40, r = 15.5, c = 2 * Math.PI * r;
+  const hasVal = q && Number.isFinite(q.remaining_percent);
+  const pct = hasVal ? Math.max(0, Math.min(100, q.remaining_percent)) : 0;
+  const dashOffset = c * (1 - pct / 100);
+  const col = quotaColor(q);
+  const label = hasVal ? (Number.isInteger(pct) ? pct.toFixed(0) : pct.toFixed(0)) + '%' : '—';
+  const txtFill = hasVal ? '#e8edf5' : '#64748b';
+  return `<svg class="quota-ring-svg" width="${size}" height="${size}" viewBox="0 0 ${vb} ${vb}" aria-hidden="true">
+    <circle cx="20" cy="20" r="${r}" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="${stroke}"/>
+    ${hasVal ? `<circle cx="20" cy="20" r="${r}" fill="none" stroke="${col}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}" transform="rotate(-90 20 20)"/>` : ''}
+    <text x="20" y="20.5" text-anchor="middle" dominant-baseline="central" fill="${txtFill}" font-family="var(--font-mono)" font-size="10" font-weight="600">${label}</text>
+  </svg>`;
+}
 const peerColors = {governor:'#d4a359','worker-01':'#5eb1ef','worker-02':'#58c29a','worker-03':'#9b8ce8','worker-04':'#d87fa3'};
 const statusZh = s => ({running:'运行中',working:'运行中',completed:'已完成',failed:'失败',blocked:'受阻',submitted:'已提交',waiting:'等待中',idle:'空闲',queued:'待开始',canceled:'已取消'}[s] || '未知');
 const gateZh = s => ({passed:'已验收',verified:'已验证',accepted_bounded:'限定验收',failed:'验收失败',repair_in_progress:'整改中',in_progress:'推进中',active:'当前推进',awaiting_dependency:'等待前置',prerequisite_unpassed:'前置未过',unknown:'待验收',planned:'计划中'}[s] || s);
@@ -43,6 +58,7 @@ const ui = {
   view: 'topology',
   selectedType: null,
   selectedId: null,
+  openQuotaKey: null,
   inspectorTab: 'tasks',
   inspectorOpen: true,
   dockCollapsed: false,
@@ -387,7 +403,6 @@ function renderTopbar(machines) {
       <div class="kpi-item hide-md"><span class="kpi-label">任务</span><span class="kpi-val">${m.tasksDone}/${m.tasksTotal}</span></div>
       <div class="kpi-item"><span class="kpi-label">TPS</span><span class="kpi-val">${m.tps !== null ? m.tps.toFixed(1) : '未知'}</span></div>
       <div class="kpi-item" title="${h(m.costTitle || '')}"><span class="kpi-label">Cost</span><span class="kpi-val">${fmtUsd(m.cost)}</span></div>
-      ${m.codexWeekly ? `<div class="kpi-item" title="${h(quotaTooltip(m.codexWeekly))}"><span class="kpi-label">Weekly</span><span class="kpi-val quota-pct ${quotaTone(m.codexWeekly)}">${h(quotaPctText(m.codexWeekly))}</span></div>` : ''}
     `;
   }
 
@@ -419,20 +434,12 @@ function renderStageRail(machines) {
       </button>`;
     }).join('') : `<span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-dim)">${h(m.os)}</span>`;
     const title = isFocused ? `点击取消聚焦 ${m.host}` : `点击聚焦 ${m.host}`;
-    const q = m.codexWeekly;
-    const qTone = quotaTone(q);
-    const quotaHtml = q ? `<span class="rail-quota" title="${h(quotaTooltip(q))}">
-      <span style="color:var(--text-muted)">W</span>
-      <span class="quota-bar"><span class="quota-bar-fill ${qTone}" style="width:${q.remaining_percent.toFixed(0)}%"></span></span>
-      <span class="quota-pct ${qTone}">${h(quotaPctText(q))}</span>
-    </span>` : '';
     return `<div class="stage-rail-row ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-rail-machine="${h(m.key)}" title="${h(title)}">
       <button class="rail-meta" type="button" data-rail-machine="${h(m.key)}" title="${h(title)}">
         <span class="rail-meta-left"><span class="rail-dot ${dotCls}"></span><span class="rail-cluster-name">${h(m.label)}</span></span>
         <span class="rail-progress">${m.acceptedStages}/${m.totalStages}</span>
       </button>
       <div class="rail-track">${trackHtml}</div>
-      ${quotaHtml}
     </div>`;
   }).join('');
 }
@@ -586,11 +593,7 @@ function renderTopology(machines) {
           <div class="cluster-stat"><div class="val">${m.tasksDone}/${m.tasksTotal}</div><div class="lbl">TASKS</div></div>
           <div class="cluster-stat"><div class="val">${m.tps !== null ? m.tps.toFixed(1) : '—'}</div><div class="lbl">TPS</div></div>
           <div class="cluster-stat" title="${h(m.costTitle || '')}"><div class="val">${fmtUsd(m.cost)}</div><div class="lbl">COST</div></div>
-          <div class="cluster-stat" title="${h(quotaTooltip(m.codexWeekly))}">
-            <div class="val ${m.codexWeekly ? 'quota-pct ' + quotaTone(m.codexWeekly) : ''}">${m.codexWeekly ? h(quotaPctText(m.codexWeekly)) : '—'}</div>
-            <div class="lbl">WEEKLY</div>
-            ${m.codexWeekly ? `<div class="cluster-quota-bar"><div class="quota-bar-fill ${quotaTone(m.codexWeekly)}" style="width:${m.codexWeekly.remaining_percent.toFixed(0)}%"></div></div>` : ''}
-          </div>
+          <button class="quota-ring-btn ${ui.openQuotaKey === m.key ? 'open' : ''}" type="button" data-quota-ring="${h(m.key)}" title="Codex Weekly 余额 · 点击展开详情" aria-label="${h(m.name)} Codex Weekly 余额 ${h(quotaPctText(m.codexWeekly))}">${quotaRingSvg(m.codexWeekly, 34)}</button>
         </div>
       </div>
     </div>`;
@@ -656,6 +659,70 @@ function renderTopology(machines) {
       </div>
     </article>`;
   }).join('');
+}
+
+function positionQuotaPopover() {
+  const pop = $('#quota-popover');
+  const area = $('#topology-view');
+  if (!pop || pop.hidden || !area || !ui.openQuotaKey) return;
+  const btn = area.querySelector(`[data-quota-ring="${ui.openQuotaKey}"]`);
+  if (!btn) { pop.hidden = true; return; }
+  const aRect = area.getBoundingClientRect();
+  const bRect = btn.getBoundingClientRect();
+  const pw = pop.offsetWidth || 256;
+  const ph = pop.offsetHeight || 180;
+  const pad = 12;
+  let left = bRect.right - aRect.left - pw;
+  left = Math.max(pad, Math.min(aRect.width - pw - pad, left));
+  let top = bRect.bottom - aRect.top + 8;
+  if (top + ph > aRect.height - pad) {
+    top = Math.max(pad, bRect.top - aRect.top - ph - 8);
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function renderQuotaPopover(machines) {
+  const pop = $('#quota-popover');
+  if (!pop) return;
+  if (!ui.openQuotaKey || ui.view !== 'topology') {
+    pop.hidden = true;
+    return;
+  }
+  const m = machines.find(x => x.key === ui.openQuotaKey);
+  if (!m) {
+    ui.openQuotaKey = null;
+    pop.hidden = true;
+    return;
+  }
+  const q = m.codexWeekly;
+  const tone = quotaTone(q);
+  const usedText = q && Number.isFinite(q.used_percent) ? (Number.isInteger(q.used_percent) ? q.used_percent.toFixed(0) : q.used_percent.toFixed(1)) + '%' : '未知';
+  const winDays = q && Number.isFinite(q.window_minutes) ? Math.round(q.window_minutes / 1440) + ' 天' : '7 天';
+  pop.innerHTML = `
+    <div class="qp-head">
+      <div class="qp-title-wrap">
+        <div class="qp-title">Codex Weekly 余额 ${q?.plan_type ? `<span class="proto-badge">${h(q.plan_type)}</span>` : ''}</div>
+        <div class="qp-sub">${h(m.name)} · ${h(m.host)}</div>
+      </div>
+      <button class="qp-close" type="button" id="close-quota-popover" aria-label="关闭余额详情">✕</button>
+    </div>
+    ${q ? `<div class="qp-hero">
+      ${quotaRingSvg(q, 48, 3.8)}
+      <div class="qp-hero-stats">
+        <div class="qp-hero-rem quota-pct ${tone}">剩余 ${h(quotaPctText(q))}</div>
+        <div class="qp-hero-used">本周已用 ${h(usedText)}</div>
+        <div class="qp-bar"><div class="quota-bar-fill ${tone}" style="width:${q.remaining_percent.toFixed(0)}%"></div></div>
+      </div>
+    </div>
+    <div class="qp-rows">
+      <div class="qp-row"><span class="k">重置时间</span><span class="v">${q.resets_at ? h(shortDateTime(q.resets_at)) : '未知'}</span></div>
+      <div class="qp-row"><span class="k">统计窗口</span><span class="v">${h(winDays)} (${q.window_minutes}m)</span></div>
+      <div class="qp-row"><span class="k">最近观测</span><span class="v">${q.observed_at ? h(shortTime(q.observed_at)) : '未知'}</span></div>
+    </div>` : `<div style="font-size:11.5px;color:var(--text-muted);padding:6px 0">暂未采集到该机器的 Codex Weekly 余额记录。</div>`}
+  `;
+  pop.hidden = false;
+  requestAnimationFrame(positionQuotaPopover);
 }
 
 /* ================= STAGE DAG & TRACE WATERFALL ================= */
@@ -923,11 +990,8 @@ function renderInspector(machines) {
       </div>
       <div class="insp-scroll">
         <div class="criterion-box" style="margin-bottom:12px">点击画布中的机器、节点、连线或阶段查看详情；再次点击当前选中项可取消选择。</div>
-        <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px">在线机器 (${machines.length}) · Codex Weekly 余额</div>
-        ${machines.map(m => {
-          const q = m.codexWeekly;
-          const qTone = quotaTone(q);
-          return `<div class="task-item" style="cursor:pointer" data-focus-cluster="${h(m.key)}">
+        <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px">在线机器 (${machines.length})</div>
+        ${machines.map(m => `<div class="task-item" style="cursor:pointer" data-focus-cluster="${h(m.key)}">
             <div class="task-item-top">
               <span class="mono" style="font-weight:600;font-size:12px">${h(m.name)}</span>
               <span class="proto-badge">${h(m.currentStage)} · ${m.acceptedStages}/${m.totalStages}</span>
@@ -936,19 +1000,7 @@ function renderInspector(machines) {
               <span>${h(m.host)}</span>
               <span>TPS ${m.tps !== null ? m.tps.toFixed(1) : '—'} · ${fmtUsd(m.cost)}</span>
             </div>
-            ${q ? `<div style="margin-top:8px" title="${h(quotaTooltip(q))}">
-              <div class="quota-section-head" style="margin-bottom:4px;font-size:10.5px">
-                <span>Codex Weekly 余额</span>
-                <span class="mono quota-pct ${qTone}">剩余 ${h(quotaPctText(q))}</span>
-              </div>
-              <div class="quota-section-bar" style="height:4px"><div class="quota-bar-fill ${qTone}" style="width:${q.remaining_percent.toFixed(0)}%"></div></div>
-              <div class="quota-section-meta" style="margin-top:4px;font-size:10px">
-                <span>已用 ${Number.isFinite(q.used_percent) ? q.used_percent.toFixed(0) + '%' : '—'}</span>
-                <span>${q.resets_at ? '重置 ' + h(shortDateTime(q.resets_at)) : ''}</span>
-              </div>
-            </div>` : `<div class="task-meta-row" style="margin-top:6px"><span>Codex Weekly 余额未知</span></div>`}
-          </div>`;
-        }).join('')}
+          </div>`).join('')}
       </div>`;
     return;
   }
@@ -958,8 +1010,6 @@ function renderInspector(machines) {
     if (!m) return;
     const running = m.roles.filter(r => r.state === 'running').length;
     const isClusterFocused = focusedMachineKey(machines) === m.key;
-    const q = m.codexWeekly;
-    const qTone = quotaTone(q);
     el.innerHTML = `
       <div class="insp-header">
         <div>
@@ -980,17 +1030,6 @@ function renderInspector(machines) {
         <div class="insp-kpi-box"><div class="lbl">TPS</div><div class="val">${m.tps !== null ? m.tps.toFixed(1) : '未知'}</div><div class="sub">${running} 运行中</div></div>
         <div class="insp-kpi-box" title="${h(m.costTitle || '')}"><div class="lbl">Est. Cost</div><div class="val">${fmtUsd(m.cost)}</div><div class="sub">${h(m.coverage)}</div></div>
       </div>
-      ${q ? `<div class="quota-section" title="${h(quotaTooltip(q))}">
-        <div class="quota-section-head">
-          <span>Codex Weekly 余额 ${q.plan_type ? `<span class="proto-badge" style="margin-left:4px">${h(q.plan_type)}</span>` : ''}</span>
-          <span class="mono quota-pct ${qTone}">剩余 ${h(quotaPctText(q))}</span>
-        </div>
-        <div class="quota-section-bar"><div class="quota-bar-fill ${qTone}" style="width:${q.remaining_percent.toFixed(0)}%"></div></div>
-        <div class="quota-section-meta">
-          <span>已用 ${Number.isFinite(q.used_percent) ? q.used_percent.toFixed(0) + '%' : '—'} · 观测 ${h(shortTime(q.observed_at))}</span>
-          <span>${q.resets_at ? '重置 ' + h(shortDateTime(q.resets_at)) : ''}</span>
-        </div>
-      </div>` : ''}
       <div class="insp-scroll">
         <div style="display:flex;gap:8px;margin-bottom:12px">
           <button class="mini-btn primary" type="button" style="flex:1;justify-content:center;height:28px" data-enter-scope="${h(m.key)}">${ui.scope === m.key ? '返回全部集群' : '放大单机拓扑视图 →'}</button>
@@ -1179,6 +1218,7 @@ function taskCardMarkup(t, allTasks) {
 function applyTransform() {
   $('#canvas-world').style.transform = `translate(${ui.cam.x}px, ${ui.cam.y}px) scale(${ui.cam.scale})`;
   $('#zoom-val').textContent = Math.round(ui.cam.scale * 100) + '%';
+  positionQuotaPopover();
 }
 
 function fitCanvas() {
@@ -1205,6 +1245,7 @@ function renderAll(shouldFit = false) {
   if (ui.view === 'topology') renderTopology(machines);
   else if (ui.view === 'dag') renderDagView(machines);
   else renderTracesView(machines);
+  renderQuotaPopover(machines);
 
   renderTelemetryDock(machines);
   renderInspector(machines);
@@ -1323,6 +1364,7 @@ function openTechModal(kind, item, title, meta = '') {
 
 /* ================= EVENTS ================= */
 document.addEventListener('dblclick', e => {
+  if (e.target.closest('[data-quota-ring]')) return;
   const hdr = e.target.closest('[data-focus-cluster]');
   if (!hdr) return;
   const key = hdr.dataset.focusCluster;
@@ -1336,6 +1378,29 @@ document.addEventListener('dblclick', e => {
 });
 
 document.addEventListener('click', e => {
+  const quotaRing = e.target.closest('[data-quota-ring]');
+  if (quotaRing) {
+    const key = quotaRing.dataset.quotaRing;
+    ui.openQuotaKey = ui.openQuotaKey === key ? null : key;
+    const machines = getMachines();
+    renderTopology(machines);
+    renderQuotaPopover(machines);
+    return;
+  }
+  if (e.target.closest('#close-quota-popover')) {
+    ui.openQuotaKey = null;
+    const machines = getMachines();
+    renderTopology(machines);
+    renderQuotaPopover(machines);
+    return;
+  }
+  if (ui.openQuotaKey && !e.target.closest('#quota-popover')) {
+    ui.openQuotaKey = null;
+    const machines = getMachines();
+    renderTopology(machines);
+    renderQuotaPopover(machines);
+  }
+
   const scopeBtn = e.target.closest('[data-scope]');
   if (scopeBtn) {
     const key = scopeBtn.dataset.scope;
@@ -1555,7 +1620,7 @@ $('#nodes-layer').addEventListener('mouseout', e => {
 let dragOrigin = null;
 const canvasArea = $('#topology-view');
 canvasArea.addEventListener('pointerdown', e => {
-  if (e.target.closest('.agent-node, .edge-badge, .cluster-header, .hud-top-left, .hud-bottom-right')) return;
+  if (e.target.closest('.agent-node, .edge-badge, .cluster-header, .quota-ring-btn, .quota-popover, .hud-top-left, .hud-bottom-right')) return;
   ui.activePointer = true;
   dragOrigin = {x: e.clientX - ui.cam.x, y: e.clientY - ui.cam.y};
 });
@@ -1592,6 +1657,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); openCmd(); }
   else if (e.key === 'Escape') {
     if (!$('#cmd-modal').hidden || !$('#tech-modal').hidden) { closeCmd(); $('#tech-modal').hidden = true; }
+    else if (ui.openQuotaKey) { ui.openQuotaKey = null; const ms = getMachines(); renderTopology(ms); renderQuotaPopover(ms); }
     else if (ui.selectedId || focusedMachineKey(getMachines())) { clearFocus({zone: 'canvas'}); }
   }
   else if (e.key.toLowerCase() === 'f' && document.activeElement.tagName !== 'INPUT') fitCanvas();
@@ -1628,6 +1694,7 @@ dockHandle.addEventListener('pointercancel', endDockDrag);
 
 window.addEventListener('resize', () => {
   positionFloatingDock();
+  positionQuotaPopover();
   if (!ui.dockCollapsed) renderTelemetryDock(getMachines());
   if (ui.view === 'topology') fitCanvas();
 });
