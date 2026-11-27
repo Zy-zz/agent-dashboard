@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota
+from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota, read_cached_sessions
 from runtime_collector import (
     CONTROL_TEXT, DISPLAY_LIMITS, KNOWN_SECRET, MODEL, PEER, STATES, TYPES, USAGE, UUID,
     InvalidSnapshot, attributed_call, bounded_subsets, choice, collector_parser, display_text,
@@ -53,6 +53,8 @@ def task(item, peers, stage_ids, group_ids=None):
 def invocation(raw, owners, group_ids=None):
     peer, task_id = match(raw.get("peer"), PEER), match(raw.get("task_id"), UUID)
     started = utc_stamp(raw.get("started_at"))
+    finished = utc_stamp(raw.get("finished_at"))
+    observed = utc_stamp(raw.get("observed_at"))
     ref = reference(raw.get("reference"))
     if not (task_id and peer and owners.get(task_id) == peer and started and ref
             and re.fullmatch(rf"runs/{peer}/{task_id}/[0-9]{{1,8}}/invocation\.json", ref)):
@@ -65,9 +67,12 @@ def invocation(raw, owners, group_ids=None):
     resumed_key = match(raw.get("resumed_session_key"), SESSION_KEY)
     complete = raw.get("complete") if type(raw.get("complete")) is bool else None
     result = {
-        "peer": peer, "task_id": task_id, "started_at": started, "finished_at": utc_stamp(raw.get("finished_at")),
-        **{f"{kind}_model": match(raw.get(f"{kind}_model"), MODEL) for kind in ("requested", "verified")},
-        **{f"{kind}_effort": choice(raw.get(f"{kind}_effort"), EFFORTS) for kind in ("requested", "verified")},
+        "peer": peer, "task_id": task_id, "started_at": started, "finished_at": finished,
+        **({"observed_at": observed} if observed and finished is None else {}),
+        "requested_model": match(raw.get("requested_model"), MODEL),
+        "verified_model": match(raw.get("verified_model"), MODEL),
+        "requested_effort": choice(raw.get("requested_effort"), EFFORTS),
+        "verified_effort": choice(raw.get("verified_effort"), EFFORTS),
         "reference": ref, "read_only_verified": raw.get("read_only_verified") is True, "usage": [counts] if counts else [],
         **({"group_id": gid} if gid else {}),
     }
@@ -79,24 +84,63 @@ def invocation(raw, owners, group_ids=None):
     return result
 
 
-def attribute_invocations(calls):
-    """Attribute finished ENVI CLI calls via exact session identity when available, or monotonic peer deltas."""
+def attribute_invocations(calls, live_sessions=None):
+    """Attribute finished and live ENVI CLI calls via exact session identity when available, or monotonic peer deltas."""
     ordered = sorted(calls, key=lambda item: (time_value(item["started_at"]), item["reference"]))
+    # Live rollout cache holds the CURRENT cumulative total for a session_key, so it may ONLY
+    # enrich the single latest unfinished invocation of that (peer, session_key).
+    latest_by_session = {}
+    for call in ordered:
+        skey_raw = call.get("_session_key")
+        if skey_raw is not None:
+            latest_by_session[(call["peer"], skey_raw)] = call["reference"]
+    if isinstance(live_sessions, dict) and live_sessions:
+        for call in ordered:
+            skey_raw = call.get("_session_key")
+            if (call.get("finished_at") is None and skey_raw is not None
+                    and latest_by_session.get((call["peer"], skey_raw)) == call["reference"]):
+                live = live_sessions.get(skey_raw)
+                if isinstance(live, dict):
+                    live_obs = utc_stamp(live.get("observed_at"))
+                    live_obs_dt = time_value(live_obs)
+                    start_dt = time_value(call["started_at"])
+                    cur_obs_dt = time_value(call.get("observed_at"))
+                    if (live_obs and live_obs_dt and start_dt and live_obs_dt > start_dt
+                            and (cur_obs_dt is None or live_obs_dt >= cur_obs_dt)):
+                        live_usage = object_fields(live.get("usage"))
+                        live_counts = {key: value for key in USAGE if type(value := live_usage.get(key)) is int and 0 <= value < 2**53}
+                        if live_counts and any(live_counts.values()):
+                            call["observed_at"] = live_obs
+                            if not call.get("usage") or not any(call["usage"][-1].values()):
+                                call["usage"] = [live_counts]
+                            if not call.get("verified_model"):
+                                call["verified_model"] = match(live.get("model"), MODEL)
+                            if not call.get("verified_effort"):
+                                call["verified_effort"] = choice(live.get("effort"), EFFORTS)
+                            if live.get("read_only") is True:
+                                call["read_only_verified"] = True
+
     prior_by_peer = {}
     prior_by_session = {}
-    seen_sessions = set()
+    pending_elapsed_by_session = {}
     for call in ordered:
         session_key = call.pop("_session_key", None)
         resumed_key = call.pop("_resumed_session_key", None)
         complete = call.pop("_complete", None)
         finish = time_value(call.get("finished_at"))
+        observed = time_value(call.get("observed_at"))
         start = time_value(call.get("started_at"))
         raw_counts = call["usage"][-1] if call.get("usage") else {}
-        if complete is False:
+        is_live = finish is None and observed is not None and start is not None and observed > start
+        if complete is False and not is_live:
+            if session_key is not None and finish and start and finish > start:
+                skey = (call["peer"], session_key)
+                pending_elapsed_by_session[skey] = pending_elapsed_by_session.get(skey, 0) + round((finish - start).total_seconds() * 1000)
             if finish and raw_counts and any(raw_counts.values()):
                 call["usage_gap"] = "unattributed"
             continue
-        if not (finish and start and finish > start and raw_counts and any(raw_counts.values())):
+        end = finish or observed
+        if not (end and start and end > start and raw_counts and any(raw_counts.values())):
             continue
         counts = bounded_subsets(raw_counts)
         if not counts:
@@ -104,14 +148,22 @@ def attribute_invocations(calls):
         if session_key is not None:
             # Key by (peer, session_key) across groups so a governor session continuing from
             # group-01 into group-02 produces an exact incremental session_delta (never double-counted),
-            # while fresh worker sessions in a new group always get new_session (never subtracted).
+            # fresh worker sessions always get new_session/live_session (never subtracted), and
+            # if an earlier turn in the same session timed out with empty usage, the next observation
+            # cleanly recovers the full session cumulative total + active elapsed time without losing spend.
             skey = (call["peer"], session_key)
-            is_first = skey not in seen_sessions
-            seen_sessions.add(skey)
             prior = prior_by_session.get(skey)
-            prior_by_session[skey] = (call, counts)
-            if resumed_key is None and is_first:
-                call["attribution"] = attributed_call("new_session", counts, call)
+            carry_ms = pending_elapsed_by_session.get(skey, 0)
+            own_ms = round((end - start).total_seconds() * 1000)
+            total_ms = own_ms + carry_ms if carry_ms > 0 else own_ms
+            if prior is None and (resumed_key is None or resumed_key == session_key):
+                basis = "live_session" if is_live else "new_session"
+                attr = attributed_call(basis, counts, call, end_stamp=call.get("observed_at") if is_live else None)
+                attr["elapsed_ms"] = total_ms if total_ms > 0 else None
+                call["attribution"] = attr
+                if not is_live:
+                    prior_by_session[skey] = (call, counts)
+                    pending_elapsed_by_session.pop(skey, None)
                 continue
             if resumed_key == session_key and prior:
                 prev_call, prev_counts = prior
@@ -125,12 +177,23 @@ def attribute_invocations(calls):
                 if same_config and monotonic:
                     delta = bounded_subsets({k: counts[k] - prev_counts[k] for k in shared})
                     if delta and any(delta.values()):
-                        call["attribution"] = attributed_call("session_delta", delta, call, prev_call["reference"])
+                        basis = "live_delta" if is_live else "session_delta"
+                        attr = attributed_call(
+                            basis, delta, call, prev_call["reference"],
+                            end_stamp=call.get("observed_at") if is_live else None,
+                        )
+                        attr["elapsed_ms"] = total_ms if total_ms > 0 else None
+                        call["attribution"] = attr
+                        if not is_live:
+                            prior_by_session[skey] = (call, counts)
+                            pending_elapsed_by_session.pop(skey, None)
                         continue
-            call["usage_gap"] = "unattributed"
+            if not is_live:
+                call["usage_gap"] = "unattributed"
             continue
         prior = prior_by_peer.get(call["peer"])
-        prior_by_peer[call["peer"]] = (call, counts)
+        if not is_live:
+            prior_by_peer[call["peer"]] = (call, counts)
         if prior:
             prev_call, prev_counts = prior
             same_config = (
@@ -143,9 +206,14 @@ def attribute_invocations(calls):
             if same_config and monotonic:
                 delta = bounded_subsets({k: counts[k] - prev_counts[k] for k in shared})
                 if delta and any(delta.values()):
-                    call["attribution"] = attributed_call("session_delta", delta, call, prev_call["reference"])
+                    basis = "live_delta" if is_live else "session_delta"
+                    call["attribution"] = attributed_call(
+                        basis, delta, call, prev_call["reference"],
+                        end_stamp=call.get("observed_at") if is_live else None,
+                    )
                     continue
-        call["attribution"] = attributed_call("new_session", counts, call)
+        basis = "live_session" if is_live else "new_session"
+        call["attribution"] = attributed_call(basis, counts, call, end_stamp=call.get("observed_at") if is_live else None)
     return ordered
 
 
@@ -183,7 +251,7 @@ def project_groups(raw_groups, raw_active, peers, stage_ids):
     return groups, active_group_id
 
 
-def project(raw, price_table=None):
+def project(raw, price_table=None, live_sessions=None):
     raw = object_fields(raw)
     machine = object_fields(raw.get("machine"))
     at, protocol = utc_stamp(raw.get("at")), match(raw.get("protocol"), r"[A-Za-z0-9][A-Za-z0-9. -]{0,23}")
@@ -242,7 +310,7 @@ def project(raw, price_table=None):
         tasks.append(task(item, peers, stage_set, group_ids))
     invocations = attribute_invocations([
         call for item in map(object_fields, raw["invocations"]) if (call := invocation(item, owners, group_ids))
-    ])
+    ], live_sessions=live_sessions)
     pricing = project_estimates(invocations, price_table) if price_table else None
     result = {
         "at": at, "source_id": raw["source_id"], "run_id": RUN, "protocol": protocol,
@@ -267,7 +335,8 @@ def main():
     parser.add_argument("--codex-quota", type=Path, default=DEFAULT_QUOTA_FILE)
     args = parser.parse_args()
     def _load():
-        snap = project(fetch_snapshot(47930, "/dashboard"), read_flowline_prices(args.flowline_prices))
+        live_sessions = read_cached_sessions(args.codex_quota, NAME)
+        snap = project(fetch_snapshot(47930, "/dashboard"), read_flowline_prices(args.flowline_prices), live_sessions)
         quota = read_cached_quota(args.codex_quota, NAME)
         if quota is not None:
             snap["codex_weekly"] = quota

@@ -54,8 +54,8 @@ function clock(value){
 }
 
 export const runtimeRateLabel = 'TPS';
-const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值',observed_response:'已观测响应'};
-const rateBasis = '已完成回执的可归因输出 ÷ 调用区间的并集时长（含工具与等待）';
+const usageProvenance = {new_session:'新会话用量',session_delta:'会话累计差值',live_session:'实时新会话用量',live_delta:'实时会话累计差值',observed_response:'已观测响应'};
+const rateBasis = '已完成/实时回执的可归因输出 ÷ 调用区间的并集时长（含工具与等待）';
 const costBasis = 'API 等值 USD 估算 · ChatGPT 实付未知';
 const invalidLabelChar = /[^A-Za-z0-9\u3400-\u9fff .,+!?\-—，。！？、；：（）「」《》·]/u;
 const privateLabel = /\b(?:token|secret|password|cookie|bearer|authorization|credential|api[ -]?key|private[ -]?key)\b|[A-Za-z0-9-]{24,}|密码|密钥|凭据|口令/iu;
@@ -89,9 +89,10 @@ function callUsage(call){
 
 function callInterval(call){
   const usage=callUsage(call),output=usage?.tokens?.output_tokens,elapsed=usage?.elapsed_ms;
-  const start=Date.parse(call?.started_at),end=Date.parse(call?.finished_at);
-  if(!validCount(output)||!validCount(elapsed)||elapsed===0||!(end>start)||Math.abs(end-start-elapsed)>1)return null;
-  return {start,end,output};
+  const start=Date.parse(call?.started_at),end=Date.parse(call?.finished_at??call?.observed_at);
+  if(!validCount(output)||!validCount(elapsed)||elapsed===0||!(end>start)||elapsed<(end-start)-1)return null;
+  const effectiveStart=Math.min(start,end-elapsed);
+  return {start:effectiveStart,end,output};
 }
 
 export function runtimeCallRate(call){
@@ -151,7 +152,7 @@ function receiptStats(totals){
 export function runtimeUsageStats(calls){
   const totals=receiptTotals();
   const counts=Object.fromEntries(Object.keys(usageLabels).map(key=>[key,{count:0,total:null}]));
-  const ordered=uniqueRuntimeCalls(calls).sort((a,b)=>(Date.parse(a.finished_at)||0)-(Date.parse(b.finished_at)||0));
+  const ordered=uniqueRuntimeCalls(calls).sort((a,b)=>(Date.parse(a.finished_at??a.observed_at)||0)-(Date.parse(b.finished_at??b.observed_at)||0));
   for(const call of ordered){
     addReceipt(totals,call);
     const usage=callUsage(call);
@@ -167,7 +168,7 @@ export function runtimeUsageStats(calls){
 export function runtimeChartSeries(calls, minutes=null, now=Date.now()){
   const since=minutes===null?-Infinity:now-minutes*60_000;
   return uniqueRuntimeCalls(calls).map(call=>{
-    const at=call.finished_at??call.started_at;
+    const at=call.finished_at??call.observed_at??call.started_at;
     const time=Date.parse(at);
     return {call,at,time,bucket:call.altium_response?Math.floor(time/60_000)*60_000:time,rate:runtimeCallRate(call)};
   }).filter(point=>point.time>=since).sort((a,b)=>a.time-b.time);

@@ -893,32 +893,36 @@ function renderDagView(machines) {
 function renderTracesView(machines) {
   const m = machines.find(x => x.key === activeFocusKey(machines)) || machines[0];
   if (!m) return;
-  const timed = m.calls.filter(c => c.started_at && c.finished_at && Date.parse(c.finished_at) > Date.parse(c.started_at))
-    .slice(-14).reverse();
+  const timed = m.calls.filter(c => {
+    const endIso = c.finished_at || c.observed_at;
+    return c.started_at && endIso && Date.parse(endIso) > Date.parse(c.started_at);
+  }).slice(-14).reverse();
 
   let bodyHtml = '';
   if (!timed.length) {
     bodyHtml = `<div style="padding:28px;text-align:center;color:var(--text-muted);font-family:var(--font-mono);font-size:12px">${h(m.host)} 暂无带起止时间戳的调用区间回执</div>`;
   } else {
     const minT = Math.min(...timed.map(c => Date.parse(c.started_at)));
-    const maxT = Math.max(...timed.map(c => Date.parse(c.finished_at)));
+    const maxT = Math.max(...timed.map(c => Date.parse(c.finished_at || c.observed_at)));
     const spanT = Math.max(1000, maxT - minT);
     const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => shortTime(new Date(minT + spanT * f).toISOString()));
     bodyHtml = `<div class="trace-ruler"><span>AGENT</span><div class="trace-ticks">${ticks.map(t => `<span>${h(t)}</span>`).join('')}</div><span style="text-align:right">TPS / COST</span></div>` +
       timed.map(c => {
         const role = m.roles.find(r => r.peer === c.peer);
+        const endIso = c.finished_at || c.observed_at;
+        const isLive = !c.finished_at && Boolean(c.observed_at);
         const startPct = ((Date.parse(c.started_at) - minT) / spanT) * 94;
-        const widthPct = Math.max(2, ((Date.parse(c.finished_at) - Date.parse(c.started_at)) / spanT) * 94);
-        const durSec = ((Date.parse(c.finished_at) - Date.parse(c.started_at)) / 1000).toFixed(1) + 's';
+        const widthPct = Math.max(2, ((Date.parse(endIso) - Date.parse(c.started_at)) / spanT) * 94);
+        const durSec = ((Date.parse(endIso) - Date.parse(c.started_at)) / 1000).toFixed(1) + 's';
         const rate = runtimeCallRate(c);
-        const label = `${c.verified_model || c.requested_model || 'call'} · ${durSec}`;
+        const label = `${c.verified_model || c.requested_model || 'call'}${isLive ? ' · 实时' : ''} · ${durSec}`;
         return `<div class="trace-row ${role && ui.selectedId === role.id ? 'selected' : ''}" data-agent="${h(role?.id || '')}">
           <div style="display:flex;align-items:center;gap:8px;min-width:0">
             <span class="role-avatar" style="width:20px;height:20px;font-size:10px">${h(role?.glyph || '•')}</span>
-            <div><div class="mono" style="font-size:12px;font-weight:500">${h(c.peer)}</div><div style="font-size:10.5px;color:var(--text-muted)">${h(durSec)}</div></div>
+            <div><div class="mono" style="font-size:12px;font-weight:500">${h(c.peer)}</div><div style="font-size:10.5px;color:var(--text-muted)">${h(durSec)}${isLive ? ' 实时' : ''}</div></div>
           </div>
           <div class="trace-span-track">
-            <div class="trace-bar" style="left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;background:${role?.state === 'running' ? '#38bdf8' : '#64748b'}" title="${h(label)}">${widthPct >= 24 ? h(label) : ''}</div>
+            <div class="trace-bar" style="left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;background:${isLive || role?.state === 'running' ? '#38bdf8' : '#64748b'}" title="${h(label)}">${widthPct >= 24 ? h(label) : ''}</div>
             ${widthPct < 24 ? (startPct > 55
               ? `<span style="position:absolute;right:calc(${(100 - startPct).toFixed(1)}% + 8px);top:4px;font-size:11px;color:var(--text-secondary);white-space:nowrap">${h(label)}</span>`
               : `<span style="position:absolute;left:calc(${(startPct + widthPct).toFixed(1)}% + 8px);top:4px;font-size:11px;color:var(--text-secondary);white-space:nowrap">${h(label)}</span>`) : ''}
@@ -1376,9 +1380,10 @@ function renderInspector(machines) {
           ? (r.calls.length ? r.calls.slice(0, 30).map(cl => {
               const rate = runtimeCallRate(cl);
               const u = cl.attribution?.tokens;
+              const isLive = !cl.finished_at && Boolean(cl.observed_at);
               return `<div class="task-item">
-                <div class="task-item-top"><span class="mono" style="font-size:11.5px">${h(cl.verified_model || cl.requested_model || 'call')}${cl.group_id ? ` <span class="group-tag">${h(cl.group_id)}</span>` : ''}</span><span class="mono" style="font-size:11px;color:var(--text-secondary)">${Number.isFinite(rate) ? rate.toFixed(1) + ' tok/s' : 'TPS 未知'}</span></div>
-                <div class="task-meta-row"><span>${h(shortTime(cl.finished_at || cl.started_at))}</span><span>·</span><span>${Number.isFinite(cl.estimated_usd) ? fmtUsdExact(cl.estimated_usd) : '费用未知'}</span></div>
+                <div class="task-item-top"><span class="mono" style="font-size:11.5px">${h(cl.verified_model || cl.requested_model || 'call')}${cl.group_id ? ` <span class="group-tag">${h(cl.group_id)}</span>` : ''}${isLive ? ' <span class="task-stage-tag">实时</span>' : ''}</span><span class="mono" style="font-size:11px;color:var(--text-secondary)">${Number.isFinite(rate) ? rate.toFixed(1) + ' tok/s' : 'TPS 未知'}</span></div>
+                <div class="task-meta-row"><span>${h(shortTime(cl.finished_at || cl.observed_at || cl.started_at))}</span><span>·</span><span>${Number.isFinite(cl.estimated_usd) ? fmtUsdExact(cl.estimated_usd) : '费用未知'}</span></div>
                 ${u ? `<div class="task-meta-row" style="margin-top:3px"><span>入 ${fmtTok(u.input_tokens)}</span><span>·</span><span>缓 ${fmtTok(u.cached_input_tokens)}</span><span>·</span><span>出 ${fmtTok(u.output_tokens)}</span></div>` : ''}
                 ${liveMode ? `<div class="task-actions"><button class="mini-btn" type="button" data-tech-call="${cl.uiIndex}">调用详情</button></div>` : ''}
               </div>`;

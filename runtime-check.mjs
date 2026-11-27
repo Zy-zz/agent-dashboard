@@ -156,7 +156,15 @@ const enviM2={...reviewed,
 };
 assert.equal(runtimeObservation({...enviState,snapshot:enviM2},null,now,enviSchema).status,'live');
 assert.equal(runtimeObservation({...enviState,snapshot:{...enviM2,active_group_id:'missing'}},null,now,enviSchema).status,'failed');
-console.log('PASS: ENVI fleet, M2 multi-group, dependency, evidence, model and usage source isolation.');
+const liveCall={peer:'worker-01',task_id:worker,started_at:'2026-11-27T08:00:00Z',finished_at:null,observed_at:'2026-11-27T08:00:20Z',
+  requested_model:'gpt-6.2-sol',requested_effort:'xhigh',verified_model:'gpt-6.2-sol',verified_effort:'xhigh',
+  read_only_verified:false,reference:enviRef,usage:[{input_tokens:1000,cached_input_tokens:400,output_tokens:400}],
+  attribution:{basis:'live_session',tokens:{input_tokens:1000,cached_input_tokens:400,output_tokens:400},elapsed_ms:20000,baseline_reference:null},
+  estimated_usd:0.00524};
+const liveStats=runtimeUsageStats([liveCall]);
+assert.equal(liveStats.rate,20);
+assert.equal(liveStats.cost,0.00524);
+console.log('PASS: ENVI fleet, M2 multi-group, live rollout TPS/Cost, dependency, evidence, model and usage source isolation.');
 
 assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
 assert.match(markup,/CLI 回执 · 新会话用量/);

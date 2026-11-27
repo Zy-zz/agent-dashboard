@@ -231,6 +231,8 @@ struct Invocation {
     task_id: String,
     started_at: String,
     finished_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observed_at: Option<String>,
     requested_model: Option<String>,
     requested_effort: Option<String>,
     verified_model: Option<String>,
@@ -276,6 +278,8 @@ enum UsageGap {
 enum UsageBasis {
     NewSession,
     SessionDelta,
+    LiveSession,
+    LiveDelta,
 }
 
 #[derive(Deserialize, Serialize)]

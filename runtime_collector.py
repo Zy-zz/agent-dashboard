@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
-from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota
+from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota, read_cached_sessions, session_key_of
 
 SCHEMA = "vasp-dashboard-runtime-v1"
 POLL_SECONDS = 5
@@ -29,7 +29,7 @@ ROLES = {
     "coordination", "discovery", "scientific-implementation",
     "dashboard-implementation", "independent-review",
 }
-MODEL = r"(?:gpt-[0-9]+(?:\.[0-9]+)?(?:-[a-z0-9]{1,12}){0,3}|o[1-9](?:-mini|-pro)?)"
+MODEL = r"[a-z][a-z0-9._-]{1,63}"
 TYPES = {"implementation", "validation", "coordination", "review", "model-proof"}
 STATES = {"submitted", "working", "completed", "failed", "canceled", "input-required", "rejected"}
 USAGE = (
@@ -314,7 +314,7 @@ def invocation_summary(raw):
 
 
 
-def invocation_attribution(receipts, task_owners, declared):
+def invocation_attribution(receipts, task_owners, declared, live_sessions=None):
     """Use one copy per verified receipt path and the previous call of that peer as a baseline."""
     by_path = {}
     conflicts = set()
@@ -338,17 +338,21 @@ def invocation_attribution(receipts, task_owners, declared):
     # Session IDs are used locally for attribution and omitted from the published state.
     calls = sorted(by_path.values(), key=lambda item: (time_value(item[0]["started_at"]), item[0]["reference"]))
     session_owners = {}
+    latest_by_session = {}
     for call, session, *_ in calls:
         if session:
             session_owners.setdefault(session, set()).add(call["peer"])
+            latest_by_session[(call["peer"], session)] = call["reference"]
     missing_peers = {peer for reference, peer in declared.items() if reference not in by_path}
     previous = {}
     seen_sessions = set()
+    live_map = live_sessions if isinstance(live_sessions, dict) else {}
     result = []
     for item in calls:
-        call, session, resumed, fresh, _ = item
+        call, session, resumed, fresh, complete = item
         prior = previous.get(call["peer"])
-        previous[call["peer"]] = item
+        if complete or call["finished_at"]:
+            previous[call["peer"]] = item
         new_session = fresh and session not in seen_sessions
         if session:
             seen_sessions.add(session)
@@ -368,6 +372,39 @@ def invocation_attribution(receipts, task_owners, declared):
                         delta = bounded_subsets(delta)
                         if delta:
                             call["attribution"] = attributed_call("session_delta", delta, call, prior[0]["reference"])
+        elif (not complete and not call["finished_at"] and session and call["reference"] not in conflicts
+              and len(session_owners[session]) == 1 and live_map
+              and latest_by_session.get((call["peer"], session)) == call["reference"]):
+            live = live_map.get(session_key_of(session))
+            if isinstance(live, dict):
+                obs_at = utc_stamp(live.get("observed_at"))
+                obs_dt, start_dt = time_value(obs_at), time_value(call["started_at"])
+                live_raw = object_fields(live.get("usage"))
+                live_counts = bounded_subsets({
+                    k: live_raw[k] for k in USAGE if type(live_raw.get(k)) is int and 0 <= live_raw[k] < 2**53
+                })
+                if obs_at and obs_dt and start_dt and obs_dt > start_dt and live_counts and any(live_counts.values()):
+                    call["observed_at"] = obs_at
+                    call["usage"] = [live_counts]
+                    if not call["verified_model"] and match(live.get("model"), MODEL):
+                        call["verified_model"] = live["model"]
+                    if not call["verified_effort"] and choice(live.get("effort"), {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}):
+                        call["verified_effort"] = live["effort"]
+                    if live.get("read_only") is True:
+                        call["read_only_verified"] = True
+                    if new_session:
+                        call["attribution"] = attributed_call("live_session", live_counts, call, end_stamp=obs_at)
+                    elif (resumed == session and call["peer"] not in missing_peers and prior
+                          and prior[1] == session and comparable(prior[0], call)):
+                        baseline = scope_counts(prior, conflicts)
+                        if baseline:
+                            delta = {key: value - baseline[key] for key, value in live_counts.items() if key in baseline}
+                            if delta and all(value >= 0 for value in delta.values()):
+                                delta = bounded_subsets(delta)
+                                if delta and any(delta.values()):
+                                    call["attribution"] = attributed_call(
+                                        "live_delta", delta, call, prior[0]["reference"], end_stamp=obs_at
+                                    )
         if "attribution" not in call:
             call["usage_gap"] = gap
         result.append(call)
@@ -404,9 +441,9 @@ def comparable(prior, current):
             and prior["requested_effort"] and prior["requested_effort"] == current["requested_effort"])
 
 
-def attributed_call(basis, counts, call, baseline=None):
+def attributed_call(basis, counts, call, baseline=None, end_stamp=None):
     start = time_value(call["started_at"])
-    finish = time_value(call["finished_at"])
+    finish = time_value(end_stamp or call.get("finished_at") or call.get("observed_at"))
     elapsed = round((finish - start).total_seconds() * 1000) if finish else 0
     return {
         "basis": basis,
@@ -467,7 +504,7 @@ def project_estimates(calls, price_table):
     return {"source": "flowline_local_plist", "catalog_updated_ms": catalog_time, "rates": used}
 
 
-def project(snapshot, workflow):
+def project(snapshot, workflow, live_sessions=None):
     """Select known fields without copying messages, artifacts, or raw receipts."""
     raw = object_fields(snapshot)
     at = utc_stamp(raw.get("at"))
@@ -522,7 +559,7 @@ def project(snapshot, workflow):
             parsed = re.fullmatch(RECEIPT, reference)
             if parsed and parsed.groups() == (task_owners.get(task_id), task_id):
                 declared[reference] = task_owners[task_id]
-    invocations = invocation_attribution(raw["invocations"], task_owners, declared)
+    invocations = invocation_attribution(raw["invocations"], task_owners, declared, live_sessions=live_sessions)
     return {
         "at": at,
         "source_id": f"a2a:{host}:{run}",
@@ -576,7 +613,13 @@ def observe(load_snapshot, previous, schema=SCHEMA, stale_seconds=STALE_SECONDS)
 
 
 def collect(workflow, previous=None, flowline_prices=None, codex_quota_file=None):
-    state = observe(lambda: project(fetch_snapshot(), workflow), previous)
+    def _load():
+        raw = fetch_snapshot()
+        host = object_fields(raw.get("machine")).get("id") if isinstance(raw, dict) else None
+        live_sessions = read_cached_sessions(codex_quota_file, host) if host else {}
+        return project(raw, workflow, live_sessions=live_sessions)
+
+    state = observe(_load, previous)
     snapshot = state["snapshot"]
     if snapshot is not None:
         price_table = read_flowline_prices(flowline_prices)

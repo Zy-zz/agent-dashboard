@@ -154,6 +154,73 @@ g2_cost = sum(c["estimated_usd"] for c in m2_snap["invocations"] if c["group_id"
 total_cost = sum(c["estimated_usd"] for c in m2_snap["invocations"])
 assert abs((g1_cost + g2_cost) - total_cost) < 1e-12
 
+# Live in-flight invocation (finished_at=None, usage=[]) enriched from cached rollout telemetry.
+live_source = deepcopy(m2_source)
+live_source["invocations"][-1] = {
+    "peer": "worker-01", "task_id": w1_task_m2, "group_id": "group-02",
+    "started_at": "2026-11-27T08:11:00Z", "finished_at": None,
+    "requested_model": "gpt-6.2-sol", "requested_effort": "xhigh",
+    "verified_model": None, "verified_effort": None,
+    "reference": f"runs/worker-01/{w1_task_m2}/1/invocation.json",
+    "session_key": "c" * 16, "resumed_session_key": None, "complete": False,
+    "usage": [],
+}
+live_sessions = {
+    "c" * 16: {
+        "observed_at": "2026-11-27T08:11:25Z",
+        "model": "gpt-6.2-sol", "effort": "xhigh",
+        "usage": {"input_tokens": 3500, "cached_input_tokens": 1000, "output_tokens": 500},
+    }
+}
+live_snap = project(live_source, prices, live_sessions)
+w1_live = next(c for c in live_snap["invocations"] if c["task_id"] == w1_task_m2)
+assert w1_live["observed_at"] == "2026-11-27T08:11:25Z"
+assert w1_live["verified_model"] == "gpt-6.2-sol"
+assert w1_live["attribution"]["basis"] == "live_session"
+assert w1_live["attribution"]["elapsed_ms"] == 25000
+assert w1_live["attribution"]["tokens"]["output_tokens"] == 500
+assert abs(w1_live["estimated_usd"] - (2500 * 0.002 + 500 * 0.01 + 1000 * 0.0005)) < 1e-9
+
+# Timed-out first turn (complete=False, usage=[]) followed by resumed live turn in same session:
+# recovers full cumulative session tokens AND accumulates elapsed time cleanly with zero double-count.
+w1_retry_task = "55555555-5555-4555-8555-555555555555"
+timeout_source = deepcopy(live_source)
+timeout_source["tasks"].append(
+    {"id": w1_retry_task, "owner": "worker-01", "stage": "M2", "group_id": "group-02", "state": "working", "title": "M2 重试", "artifact_ids": []}
+)
+timeout_source["invocations"][-1] = {
+    "peer": "worker-01", "task_id": w1_task_m2, "group_id": "group-02",
+    "started_at": "2026-11-27T08:11:00Z", "finished_at": "2026-11-27T08:12:00Z",
+    "requested_model": "gpt-6.2-sol", "requested_effort": "xhigh",
+    "verified_model": "gpt-6.2-sol", "verified_effort": "xhigh",
+    "reference": f"runs/worker-01/{w1_task_m2}/1/invocation.json",
+    "session_key": "c" * 16, "resumed_session_key": None, "complete": False,
+    "usage": [],
+}
+timeout_source["invocations"].append({
+    "peer": "worker-01", "task_id": w1_retry_task, "group_id": "group-02",
+    "started_at": "2026-11-27T08:13:00Z", "finished_at": None,
+    "requested_model": "gpt-6.2-sol", "requested_effort": "xhigh",
+    "verified_model": None, "verified_effort": None,
+    "reference": f"runs/worker-01/{w1_retry_task}/1/invocation.json",
+    "session_key": "c" * 16, "resumed_session_key": "c" * 16, "complete": False,
+    "usage": [],
+})
+timeout_snap = project(timeout_source, prices, {
+    "c" * 16: {
+        "observed_at": "2026-11-27T08:13:20Z",
+        "model": "gpt-6.2-sol", "effort": "xhigh",
+        "usage": {"input_tokens": 3500, "cached_input_tokens": 1000, "output_tokens": 800},
+    }
+})
+timed_out = next(c for c in timeout_snap["invocations"] if c["task_id"] == w1_task_m2)
+retried = next(c for c in timeout_snap["invocations"] if c["task_id"] == w1_retry_task)
+assert "attribution" not in timed_out
+assert retried["attribution"]["basis"] == "live_session"
+assert retried["attribution"]["elapsed_ms"] == 80000  # 60s from timed-out turn + 20s from live retry
+assert retried["attribution"]["tokens"]["output_tokens"] == 800
+assert retried["estimated_usd"] is not None
+
 # M2 cannot pass if M1 is not passed.
 bad_m2 = deepcopy(m2_source)
 bad_m2["gates"]["M1"] = {"decision": "unknown", "evidence": []}
