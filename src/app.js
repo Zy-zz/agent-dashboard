@@ -59,6 +59,7 @@ const ui = {
   selectedType: null,
   selectedId: null,
   openQuotaKey: null,
+  groupFilter: {},
   expandedTasks: new Set(),
   inspectorTab: 'tasks',
   inspectorOpen: true,
@@ -188,18 +189,19 @@ function buildLiveMachines() {
     const clusterId = snap.source_id;
     const cluster = fleet.clusters.find(c => c.id === clusterId) || {name: sp.label, runtime: 'A2A', run_id: snap.run_id};
     const mRoles = fleet.roles.filter(r => r.cluster_id === clusterId);
-    const mTasks = fleet.tasks.filter(t => t.cluster_id === clusterId);
-    const mCalls = sp.key === 'altium' ? fleet.altiumCalls : fleet.calls.filter(c => c.cluster_id === clusterId);
+    const allMachineTasks = fleet.tasks.filter(t => t.cluster_id === clusterId);
+    const allMachineCalls = sp.key === 'altium' ? fleet.altiumCalls : fleet.calls.filter(c => c.cluster_id === clusterId);
     const pricing = sp.key === 'altium' ? {source: 'altium_responses'} : snap.pricing;
     const rawStages = sp.key === 'altium'
-      ? altiumWorkflowStages(snap, mTasks)
+      ? altiumWorkflowStages(snap, allMachineTasks)
       : sp.key === 'envi'
-        ? enviWorkflowStages(snap, mTasks)
-        : workflowStages(workflowDef, snap, mTasks);
+        ? enviWorkflowStages(snap, allMachineTasks)
+        : workflowStages(workflowDef, snap, allMachineTasks);
 
     const passedCount = rawStages.filter(s => ['passed', 'verified', 'accepted_bounded'].includes(s.status)).length;
     const currentRaw = rawStages.find(s => ['repair_in_progress', 'failed', 'in_progress'].includes(s.status))
       || rawStages.find(s => s.authorized !== false && !['passed', 'verified', 'accepted_bounded'].includes(s.status) && s.depends.every(d => ['passed', 'verified', 'accepted_bounded'].includes(rawStages.find(x => x.id === d)?.status)))
+      || rawStages.at(-1)
       || rawStages[0];
 
     const stages = rawStages.map(st => ({
@@ -208,12 +210,50 @@ function buildLiveMachines() {
       owner: st.tasks?.[0]?.owner || 'governor',
     }));
 
-    const stats = runtimeUsageStats(mCalls);
-    const readout = runtimeUsageReadout(stats, pricing);
+    const rawGroups = Array.isArray(snap.groups) ? snap.groups : [];
+    const defaultGroupId = rawGroups[0]?.id || null;
+    const groups = rawGroups.map(g => {
+      const gTasks = allMachineTasks.filter(t => (t.group_id || defaultGroupId) === g.id);
+      const gCalls = allMachineCalls.filter(c => (c.group_id || defaultGroupId) === g.id);
+      const gStats = runtimeUsageStats(gCalls);
+      const gReadout = runtimeUsageReadout(gStats, pricing);
+      return {
+        ...g,
+        tasksDone: gTasks.filter(t => t.state === 'completed').length,
+        tasksTotal: gTasks.length,
+        tps: gStats.rate,
+        cost: gStats.cost,
+        costPartial: gReadout.cost.startsWith('部分'),
+        coverage: gReadout.coverage,
+        calls: gCalls,
+        tasks: gTasks,
+      };
+    });
+    const rawFilter = ui.groupFilter[sp.key] || 'all';
+    const activeGroupFilter = rawFilter !== 'all' && groups.some(g => g.id === rawFilter) ? rawFilter : 'all';
+    if (activeGroupFilter !== rawFilter) ui.groupFilter[sp.key] = activeGroupFilter;
+
+    const mTasks = activeGroupFilter === 'all'
+      ? allMachineTasks
+      : allMachineTasks.filter(t => (t.group_id || defaultGroupId) === activeGroupFilter);
+    const mCalls = activeGroupFilter === 'all'
+      ? allMachineCalls
+      : allMachineCalls.filter(c => (c.group_id || defaultGroupId) === activeGroupFilter);
+
+    const totalStats = runtimeUsageStats(allMachineCalls);
+    const totalReadout = runtimeUsageReadout(totalStats, pricing);
+    const stats = activeGroupFilter === 'all' ? totalStats : runtimeUsageStats(mCalls);
+    const readout = activeGroupFilter === 'all' ? totalReadout : runtimeUsageReadout(stats, pricing);
     const nowMs = Date.parse(snap.at) || Date.now();
 
     const roles = mRoles.map(r => {
-      const peerCalls = sp.key === 'altium' ? mCalls.filter(c => c.peer === r.peer) : r.calls;
+      const roleTasks = activeGroupFilter === 'all'
+        ? r.tasks
+        : r.tasks.filter(t => (t.group_id || defaultGroupId) === activeGroupFilter);
+      const roleCalls = activeGroupFilter === 'all'
+        ? r.calls
+        : r.calls.filter(c => (c.group_id || defaultGroupId) === activeGroupFilter);
+      const peerCalls = sp.key === 'altium' ? mCalls.filter(c => c.peer === r.peer) : roleCalls;
       const pStats = runtimeUsageStats(peerCalls);
       const pReadout = r.altium
         ? runtimeUsageReadout({
@@ -229,9 +269,15 @@ function buildLiveMachines() {
         ? ((Number.isFinite(pStats.cost) && pStats.priced > (r.altium.priced_responses || 0)) ? pStats.cost : (r.altium.cost_usd ?? pStats.cost))
         : pStats.cost;
       const effectiveTps = r.altium ? (r.altium.tps ?? pStats.rate) : pStats.rate;
-      const activeTask = r.tasks.find(t => t.state === 'working') || r.tasks[0];
-      const doneCnt = r.tasks.filter(t => t.state === 'completed').length;
-      const verifiedCall = r.calls.find(c => c.verified_model || c.requested_model);
+      const activeTask = roleTasks.find(t => t.state === 'working') || roleTasks[0];
+      const doneCnt = roleTasks.filter(t => t.state === 'completed').length;
+      const derivedState = activeGroupFilter === 'all'
+        ? r.state
+        : (() => {
+            const act = ['working', 'submitted', 'input-required'].map(st => roleTasks.find(t => t.state === st)).find(Boolean) || roleTasks[0];
+            return act ? ({working:'running',submitted:'submitted',completed:'completed',failed:'failed',canceled:'canceled','input-required':'blocked',rejected:'failed'}[act.state] || 'unknown') : 'idle';
+          })();
+      const verifiedCall = (roleCalls.length ? roleCalls : r.calls).find(c => c.verified_model || c.requested_model);
       const modelStr = r.altium
         ? [r.altium.model, r.altium.effort].filter(Boolean).join(' · ') || '模型未知'
         : r.envi
@@ -241,25 +287,28 @@ function buildLiveMachines() {
 
       return {
         ...r,
+        tasks: roleTasks,
+        calls: roleCalls,
+        state: derivedState,
         machineKey: sp.key,
         glyph: r.initial || (r.peer === 'governor' ? 'G' : r.peer.slice(-2)),
         color: peerColors[r.peer] || '#5eb1ef',
         roleLabel: roleZh(r.brief),
         stage: activeTask?.stage || currentRaw?.id || '—',
-        liveTask: activeTask?.name || r.task || '暂无任务',
+        liveTask: activeTask?.name || (activeGroupFilter === 'all' ? r.task : '该组暂无任务') || '暂无任务',
         tps: Number.isFinite(effectiveTps) ? effectiveTps : null,
         cost: Number.isFinite(effectiveCost) ? effectiveCost : null,
         costPartial: pReadout.cost.startsWith('部分'),
         rateTitle: pReadout.rateTitle,
         costTitle: pReadout.costTitle,
         tasksDone: doneCnt,
-        tasksTotal: r.tasks.length,
+        tasksTotal: roleTasks.length,
         spark: peerSparkline(peerCalls, nowMs),
         peerCalls,
         stats: pStats,
         modelStr,
         verified,
-        dispatchesIn: r.tasks.filter(t => t.type !== 'callback' && t.source_peer && t.source_peer !== r.peer).length,
+        dispatchesIn: roleTasks.filter(t => t.type !== 'callback' && t.source_peer && t.source_peer !== r.peer).length,
         callbacksOut: mTasks.filter(t => t.type === 'callback' && t.source_peer === r.peer).length,
       };
     });
@@ -285,17 +334,27 @@ function buildLiveMachines() {
       totalStages: stages.length,
       tasksDone: mTasks.filter(t => t.state === 'completed').length,
       tasksTotal: mTasks.length,
+      totalTasksDone: allMachineTasks.filter(t => t.state === 'completed').length,
+      totalTasksTotal: allMachineTasks.length,
       tps: stats.rate,
       cost: stats.cost,
+      totalTps: totalStats.rate,
+      totalCost: totalStats.cost,
       costPartial: readout.cost.startsWith('部分'),
       coverage: readout.coverage,
       rateTitle: readout.rateTitle,
-      costTitle: readout.costTitle,
+      costTitle: activeGroupFilter === 'all'
+        ? readout.costTitle
+        : `${readout.costTitle} · 整机累计 ${fmtUsd(totalStats.cost)}`,
       codexWeekly: snap.codex_weekly || null,
       alerts: alertItems.length,
       alertItems,
       roles,
       calls: mCalls,
+      allCalls: allMachineCalls,
+      groups,
+      activeGroupId: snap.active_group_id || null,
+      selectedGroupId: activeGroupFilter,
       pricing,
       nowMs,
     });
@@ -433,11 +492,11 @@ function renderTopbar(machines) {
 
   const kpi = $('#global-kpi');
   if (ui.scope === 'all' && multi) {
-    const done = machines.reduce((n, m) => n + m.tasksDone, 0);
-    const total = machines.reduce((n, m) => n + m.tasksTotal, 0);
-    const knownCost = machines.filter(m => Number.isFinite(m.cost));
-    const totalCost = knownCost.reduce((n, m) => n + m.cost, 0);
-    const primaryTps = machines.find(m => Number.isFinite(m.tps))?.tps ?? null;
+    const done = machines.reduce((n, m) => n + (m.totalTasksDone ?? m.tasksDone), 0);
+    const total = machines.reduce((n, m) => n + (m.totalTasksTotal ?? m.tasksTotal), 0);
+    const knownCost = machines.filter(m => Number.isFinite(m.totalCost ?? m.cost));
+    const totalCost = knownCost.reduce((n, m) => n + (m.totalCost ?? m.cost), 0);
+    const primaryTps = machines.map(m => m.totalTps ?? m.tps).find(Number.isFinite) ?? null;
     const focusStages = machines.map(m => `<span class="kpi-val ${m.alerts ? 'danger' : 'accent'}">${h(m.currentStage)}</span>`).join('<span style="color:var(--text-dim)">/</span>');
     kpi.innerHTML = `
       <div class="kpi-item"><span class="kpi-label">焦点</span>${focusStages}</div>
@@ -448,12 +507,13 @@ function renderTopbar(machines) {
   } else {
     const m = machines.find(x => x.key === ui.scope) || machines[0];
     if (!m) { kpi.innerHTML = ''; return; }
+    const grpSuffix = m.selectedGroupId && m.selectedGroupId !== 'all' ? ` (${m.selectedGroupId})` : '';
     kpi.innerHTML = `
       <div class="kpi-item"><span class="kpi-label">阶段</span><span class="kpi-val ${m.alerts ? 'danger' : 'accent'}">${h(m.currentStage)}</span></div>
       <div class="kpi-item"><span class="kpi-label">验收</span><span class="kpi-val">${m.acceptedStages}/${m.totalStages}</span></div>
       <div class="kpi-item hide-md"><span class="kpi-label">任务</span><span class="kpi-val">${m.tasksDone}/${m.tasksTotal}</span></div>
       <div class="kpi-item"><span class="kpi-label">TPS</span><span class="kpi-val">${m.tps !== null ? m.tps.toFixed(1) : '未知'}</span></div>
-      <div class="kpi-item" title="${h(m.costTitle || '')}"><span class="kpi-label">Cost</span><span class="kpi-val">${fmtUsd(m.cost)}</span></div>
+      <div class="kpi-item" title="${h(m.costTitle || '')}"><span class="kpi-label">Cost${h(grpSuffix)}</span><span class="kpi-val">${fmtUsd(m.cost)}</span></div>
     `;
   }
 
@@ -526,13 +586,14 @@ function computeTopology(machines) {
       const workers = m.roles.filter(r => r !== gov);
       const rows = Math.max(1, Math.ceil(workers.length / 2));
       const gh = 112, wh = 120, ww = 242, wGapX = 20, wGapY = 38;
-      const startY = 72 + gh + (workers.length ? 52 : 0);
+      const groupBarH = m.groups?.length > 1 ? 36 : 0;
+      const startY = 72 + groupBarH + gh + (workers.length ? 52 : 0);
       const ch = Math.max(260, startY + rows * wh + Math.max(0, rows - 1) * wGapY + 26);
       maxH = Math.max(maxH, ch);
       clusters.push({machine: m, x: ox, y: oy, w: cw, h: ch});
 
       if (gov) {
-        const gx = ox + 26, gy = oy + 72, gw = cw - 52;
+        const gx = ox + 26, gy = oy + 72 + groupBarH, gw = cw - 52;
         nodes.push({role: gov, machine: m, x: gx, y: gy, w: gw, h: gh, isGov: true});
         workers.forEach((wRole, wi) => {
           const col = wi % 2, row = Math.floor(wi / 2);
@@ -573,14 +634,15 @@ function computeTopology(machines) {
     const m = shown[0];
     const gov = m.roles.find(r => r.peer === 'governor' || r.kind === 'lead') || m.roles[0];
     const workers = m.roles.filter(r => r !== gov);
-    const wh = 120, wGap = 14, startY = 78;
+    const groupBarH = m.groups?.length > 1 ? 36 : 0;
+    const wh = 120, wGap = 14, startY = 78 + groupBarH;
     const cw = 920;
     const ch = Math.max(360, startY + Math.max(1, workers.length) * wh + Math.max(0, workers.length - 1) * wGap + 28);
     clusters.push({machine: m, x: 0, y: 0, w: cw, h: ch});
 
     if (gov) {
       const gx = 24, gw = 310, gh = 166;
-      const gy = Math.max(78, Math.round((ch - gh) / 2) + 20);
+      const gy = Math.max(startY, Math.round((ch - gh) / 2) + 20);
       nodes.push({role: gov, machine: m, x: gx, y: gy, w: gw, h: gh, isGov: true});
       const wx = 506, ww = 390;
       workers.forEach((wRole, wi) => {
@@ -628,6 +690,19 @@ function renderTopology(machines) {
     const hdrTitle = isFocused
       ? `点击取消聚焦 ${m.host} · 双击放大单机视图`
       : `点击聚焦 ${m.host}（同步遥测、阶段与检查器） · 双击放大单机视图`;
+    const groupBarHtml = m.groups?.length > 1 ? `<div class="cluster-group-bar">
+      <button class="group-pill ${m.selectedGroupId === 'all' ? 'active' : ''}" type="button" data-group-filter="${h(m.key)}:all" title="显示整机全部 A2A 组的汇总任务与消耗（合计 ${fmtUsd(m.totalCost)}）">
+        <span>全部组 (${m.groups.length})</span><span class="gp-cost">${fmtUsd(m.totalCost)}</span>
+      </button>
+      ${m.groups.map(g => {
+        const isActive = g.id === m.activeGroupId || g.status === 'active';
+        const sel = m.selectedGroupId === g.id;
+        return `<button class="group-pill ${sel ? 'active' : ''} ${isActive ? 'is-live' : 'is-archived'}" type="button" data-group-filter="${h(m.key)}:${h(g.id)}" title="${h(g.name)} · 阶段 ${h(g.stages.join(','))} · ${isActive ? '当前活跃组' : '已归档组'} · 任务 ${g.tasksDone}/${g.tasksTotal} · ${fmtUsd(g.cost)}">
+          ${isActive ? '<span class="gp-dot"></span>' : ''}<span>${h(g.id)}</span><span class="gp-stage">${h(g.stages.join('/'))}</span><span class="gp-cost">${fmtUsd(g.cost)}</span>
+        </button>`;
+      }).join('')}
+    </div>` : '';
+    const subGroupNote = m.selectedGroupId && m.selectedGroupId !== 'all' ? ` · 组 ${m.selectedGroupId}（整机 ${fmtUsd(m.totalCost)}）` : (m.activeGroupId ? ` · 活跃组 ${m.activeGroupId}` : '');
     return `<div class="cluster-frame ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-cluster-frame="${h(m.key)}" style="left:${cl.x}px;top:${cl.y}px;width:${cl.w}px;height:${cl.h}px">
       <div class="cluster-header" data-focus-cluster="${h(m.key)}" title="${h(hdrTitle)}">
         <div class="cluster-id-block">
@@ -638,7 +713,7 @@ function renderTopology(machines) {
               ${isFocused ? '<span class="focus-pill"><span class="fdot"></span>当前焦点</span>' : ''}
               ${m.alerts ? `<button class="alert-chip" type="button" data-open-alert="${h(m.key)}" title="${h(m.alertItems.map(a => a.title + ' — ' + a.detail).join('\n') + '\n点击查看告警详情')}">▲ ${m.alerts}</button>` : ''}
             </div>
-            <div class="cluster-sub">${h(m.host)} · ${h(m.os)} · ${h(m.sourceTime)}</div>
+            <div class="cluster-sub">${h(m.host)} · ${h(m.os)} · ${h(m.sourceTime)}${h(subGroupNote)}</div>
           </div>
         </div>
         <div class="cluster-stats">
@@ -648,6 +723,7 @@ function renderTopology(machines) {
           <button class="quota-ring-btn ${ui.openQuotaKey === m.key ? 'open' : ''}" type="button" data-quota-ring="${h(m.key)}" title="Codex Weekly 余额 · 点击展开详情" aria-label="${h(m.name)} Codex Weekly 余额 ${h(quotaPctText(m.codexWeekly))}">${quotaRingSvg(m.codexWeekly, 34)}</button>
         </div>
       </div>
+      ${groupBarHtml}
     </div>`;
   }).join('');
 
@@ -988,7 +1064,7 @@ function renderTelemetryDock(machines) {
     const winStatsByKey = new Map();
     machines.forEach((m, i) => {
       if (ui.hiddenChartSeries.has(m.key)) return;
-      const series = runtimeChartSeries(m.calls, minutes, m.nowMs);
+      const series = runtimeChartSeries(m.allCalls || m.calls, minutes, m.nowMs);
       const ws = runtimeUsageStats(series.map(s => s.call));
       winStatsByKey.set(m.key, ws);
       const tr = runtimeChartTracks(series, m.roles, 'all')[0];
@@ -1039,8 +1115,9 @@ function renderTelemetryDock(machines) {
   const costShort = Number.isFinite(st.cost) ? (st.priced < st.count ? '部分 ' : '') + fmtUsd(st.cost) : '未知';
   $('#dock-cost').textContent = costShort;
   $('#dock-cost-wrap').title = ro.costTitle;
-  $('#dock-cov').textContent = ro.coverage;
-  $('#fab-summary').textContent = `${m.shortLabel} · ${ro.rate !== '未知' ? ro.rate + ' tok/s' : 'TPS 未知'} · ${costShort}`;
+  const grpTag = m.selectedGroupId && m.selectedGroupId !== 'all' ? `${m.selectedGroupId} · ` : '';
+  $('#dock-cov').textContent = grpTag + ro.coverage;
+  $('#fab-summary').textContent = `${m.shortLabel}${m.selectedGroupId && m.selectedGroupId !== 'all' ? '/' + m.selectedGroupId : ''} · ${ro.rate !== '未知' ? ro.rate + ' tok/s' : 'TPS 未知'} · ${costShort}`;
 
   const peerBtns = [
     {id: 'all', label: '汇总', title: '整机汇总', color: '#38bdf8'},
@@ -1138,7 +1215,25 @@ function renderInspector(machines) {
           <button class="mini-btn" type="button" style="height:28px" data-jump-dag="${h(m.key)}">查看总流程</button>
           ${m.link ? `<a class="mini-btn" style="height:28px" href="${h(m.link)}" target="_blank" rel="noreferrer">源看板 ↗</a>` : ''}
         </div>
-        <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px">集群实例 (${m.roles.length}) · 点击联动定位</div>
+        ${m.groups?.length ? `<div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center">
+          <span>A2A 工作组 (${m.groups.length}) · 整机合计 ${fmtUsd(m.totalCost)}</span>
+          ${m.selectedGroupId !== 'all' ? `<button class="mini-btn" type="button" style="height:20px;padding:0 7px;font-size:10px" data-group-filter="${h(m.key)}:all">显示全部组</button>` : ''}
+        </div>
+        ${m.groups.map(g => {
+          const isActive = g.id === m.activeGroupId || g.status === 'active';
+          const sel = m.selectedGroupId === g.id;
+          return `<div class="task-item ${sel ? 'expanded' : ''}" style="cursor:pointer" data-group-filter="${h(m.key)}:${h(sel ? 'all' : g.id)}">
+            <div class="task-item-top">
+              <span style="display:flex;align-items:center;gap:6px"><span class="mono" style="font-weight:600;font-size:12px">${h(g.id)}</span><span style="color:var(--text-secondary);font-size:11px">${h(g.name)}</span></span>
+              <span class="status-label ${isActive ? 'running' : 'completed'}" style="padding:2px 7px;font-size:10px"><span class="dot"></span>${isActive ? '活跃' : '已归档'}</span>
+            </div>
+            <div class="task-meta-row" style="justify-content:space-between;margin-top:5px">
+              <span>阶段 ${h(g.stages.join('/'))} · 任务 ${g.tasksDone}/${g.tasksTotal}</span>
+              <span>TPS ${g.tps !== null ? g.tps.toFixed(1) : '—'} · Cost ${fmtUsd(g.cost)}</span>
+            </div>
+          </div>`;
+        }).join('')}` : ''}
+        <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px;margin-top:${m.groups?.length ? '10px' : '0'}">集群实例 (${m.roles.length}) · 点击联动定位</div>
         ${m.roles.map(r => `<div class="task-item" style="cursor:pointer" data-agent="${h(r.id)}">
           <div class="task-item-top">
             <span style="display:flex;align-items:center;gap:7px"><span class="role-avatar" style="width:20px;height:20px;font-size:10px">${h(r.glyph)}</span><span class="mono" style="font-weight:600;font-size:12px">${h(r.name)}</span><span style="color:var(--text-muted);font-size:11px">${h(r.roleLabel)}</span></span>
@@ -1282,7 +1377,7 @@ function renderInspector(machines) {
               const rate = runtimeCallRate(cl);
               const u = cl.attribution?.tokens;
               return `<div class="task-item">
-                <div class="task-item-top"><span class="mono" style="font-size:11.5px">${h(cl.verified_model || cl.requested_model || 'call')}</span><span class="mono" style="font-size:11px;color:var(--text-secondary)">${Number.isFinite(rate) ? rate.toFixed(1) + ' tok/s' : 'TPS 未知'}</span></div>
+                <div class="task-item-top"><span class="mono" style="font-size:11.5px">${h(cl.verified_model || cl.requested_model || 'call')}${cl.group_id ? ` <span class="group-tag">${h(cl.group_id)}</span>` : ''}</span><span class="mono" style="font-size:11px;color:var(--text-secondary)">${Number.isFinite(rate) ? rate.toFixed(1) + ' tok/s' : 'TPS 未知'}</span></div>
                 <div class="task-meta-row"><span>${h(shortTime(cl.finished_at || cl.started_at))}</span><span>·</span><span>${Number.isFinite(cl.estimated_usd) ? fmtUsdExact(cl.estimated_usd) : '费用未知'}</span></div>
                 ${u ? `<div class="task-meta-row" style="margin-top:3px"><span>入 ${fmtTok(u.input_tokens)}</span><span>·</span><span>缓 ${fmtTok(u.cached_input_tokens)}</span><span>·</span><span>出 ${fmtTok(u.output_tokens)}</span></div>` : ''}
                 ${liveMode ? `<div class="task-actions"><button class="mini-btn" type="button" data-tech-call="${cl.uiIndex}">调用详情</button></div>` : ''}
@@ -1316,6 +1411,7 @@ function taskCardMarkup(t, allTasks) {
       <span class="status-label ${h(st)}" style="padding:2px 7px;font-size:10.5px;flex-shrink:0"><span class="dot"></span>${h(statusZh(t.state))}</span>
     </div>
     <div class="task-meta-row">
+      ${t.group_id ? `<span class="group-tag">${h(t.group_id)}</span>` : ''}
       ${t.stage ? `<span class="task-stage-tag">${h(t.stage)}</span>` : ''}
       <span>${h(t.source_peer || t.owner || '')}</span>
       ${t.updated_at ? `<span>·</span><span>${h(shortTime(t.updated_at))}</span>` : ''}
@@ -1483,7 +1579,7 @@ function openTechModal(kind, item, title, meta = '') {
 
 /* ================= EVENTS ================= */
 document.addEventListener('dblclick', e => {
-  if (e.target.closest('[data-quota-ring], [data-open-alert]')) return;
+  if (e.target.closest('[data-quota-ring], [data-open-alert], [data-group-filter]')) return;
   const hdr = e.target.closest('[data-focus-cluster]');
   if (!hdr) return;
   const key = hdr.dataset.focusCluster;
@@ -1564,6 +1660,18 @@ document.addEventListener('click', e => {
 
   const jumpDag = e.target.closest('[data-jump-dag]');
   if (jumpDag) { ui.dockMachine = jumpDag.dataset.jumpDag; ui.view = 'dag'; ui.activeZone = 'canvas'; renderAll(); return; }
+
+  const groupFilterBtn = e.target.closest('[data-group-filter]');
+  if (groupFilterBtn) {
+    const [mKey, gId] = String(groupFilterBtn.dataset.groupFilter || '').split(':');
+    if (mKey && gId) {
+      ui.groupFilter[mKey] = gId;
+      ui.dockMachine = mKey;
+      ui.activeZone = e.target.closest('#inspector') ? 'inspector' : 'canvas';
+      renderAll(false);
+    }
+    return;
+  }
 
   const hdr = e.target.closest('[data-focus-cluster]');
   if (hdr) { ui.inspectorOpen = true; focusMachine(hdr.dataset.focusCluster, {preferOverview: true, zone: 'canvas', toggle: true}); return; }
@@ -1806,7 +1914,7 @@ $('#nodes-layer').addEventListener('mouseout', e => {
 let dragOrigin = null;
 const canvasArea = $('#topology-view');
 canvasArea.addEventListener('pointerdown', e => {
-  if (e.target.closest('.agent-node, .edge-badge, .cluster-header, .quota-ring-btn, .quota-popover, .hud-top-left, .hud-bottom-right')) return;
+  if (e.target.closest('.agent-node, .edge-badge, .cluster-header, .cluster-group-bar, .quota-ring-btn, .quota-popover, .hud-top-left, .hud-bottom-right')) return;
   ui.activePointer = true;
   dragOrigin = {x: e.clientX - ui.cam.x, y: e.clientY - ui.cam.y};
 });

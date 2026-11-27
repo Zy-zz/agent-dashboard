@@ -302,15 +302,29 @@ function validRuntimeSnapshot(snapshot, schema) {
       Array.from({length:13}, (_, i) => snapshot.gates[`P${i}`]).every(gate => gate && has(gateLabels, gate.decision) && Array.isArray(gate.evidence)));
 }
 
-function validEnviStages({workflow,gates}){
-  return Array.isArray(workflow)&&workflow.length===2&&Object.keys(gates).length===2&&workflow.every((stage,index)=>{
-    const id=`M${index}`,depends=index?['M0']:[];
+function validEnviStages({workflow,gates,groups,active_group_id}){
+  const stagesOk=Array.isArray(workflow)&&workflow.length>=2&&Object.keys(gates).length===workflow.length&&workflow.every((stage,index)=>{
+    const id=`M${index}`;
     const gate=gates[id];
+    const priorIds=Array.from({length:index},(_,i)=>`M${i}`);
+    const depsOk=Array.isArray(stage?.depends)&&(index===0?stage.depends.length===0:
+      stage.depends.length>=1&&new Set(stage.depends).size===stage.depends.length&&stage.depends.every(dep=>priorIds.includes(dep)));
     return stage?.id===id&&typeof stage.name==='string'&&typeof stage.phase==='string'&&typeof stage.criterion==='string'&&
-      typeof stage.authorized==='boolean'&&Array.isArray(stage.depends)&&stage.depends.length===depends.length&&stage.depends[0]===depends[0]&&
+      typeof stage.authorized==='boolean'&&depsOk&&
       ['unknown','passed','failed'].includes(gate?.decision)&&Array.isArray(gate?.evidence)&&
-      (gate.decision!=='passed'||stamp(gate.at)&&gate.evidence.length>0&&(!index||gates.M0?.decision==='passed'));
+      (gate.decision!=='passed'||stamp(gate.at)&&gate.evidence.length>0&&stage.depends.every(dep=>gates[dep]?.decision==='passed'));
   });
+  if(!stagesOk)return false;
+  if(groups===undefined)return active_group_id===undefined||active_group_id===null;
+  if(!Array.isArray(groups)||!groups.length)return false;
+  const ids=new Set();
+  for(const g of groups){
+    if(!g||typeof g.id!=='string'||!/^[a-z0-9][a-z0-9-]{0,39}$/.test(g.id)||ids.has(g.id))return false;
+    if(typeof g.name!=='string'||!['active','completed','archived'].includes(g.status)||!stamp(g.created_at))return false;
+    if(!Array.isArray(g.stages)||!g.stages.length||!Array.isArray(g.peers)||!g.peers.length)return false;
+    ids.add(g.id);
+  }
+  return active_group_id===undefined||active_group_id===null||ids.has(active_group_id);
 }
 
 export function runtimeObservation(state, previous = null, now = Date.now(), schema=runtimeSchema) {

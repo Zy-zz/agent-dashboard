@@ -765,6 +765,64 @@ button { cursor: pointer; }
 .cluster-header:hover { background: rgba(255, 255, 255, 0.025); }
 .cluster-frame.focused .cluster-header { background: rgba(56, 189, 248, 0.045); }
 
+.cluster-group-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border-faint);
+  background: rgba(10, 12, 18, 0.55);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cluster-group-bar::-webkit-scrollbar { display: none; }
+.group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms, border-color 140ms, color 140ms;
+}
+.group-pill:hover { background: rgba(255, 255, 255, 0.07); color: var(--text-primary); border-color: var(--border-strong); }
+.group-pill.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+.group-pill.is-archived:not(.active) { opacity: 0.78; }
+.group-pill .gp-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.65);
+}
+.group-pill .gp-stage { color: var(--text-muted); font-size: 9.5px; }
+.group-pill.active .gp-stage { color: #93c5fd; }
+.group-pill .gp-cost { color: var(--text-primary); font-weight: 600; }
+.group-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 4px;
+  background: rgba(167, 139, 250, 0.14);
+  border: 1px solid rgba(167, 139, 250, 0.3);
+  color: #c4b5fd;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
 .cluster-id-block { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
 .cluster-titles { min-width: 0; flex: 1; }
 .cluster-top-row { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: nowrap; }

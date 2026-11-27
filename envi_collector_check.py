@@ -76,4 +76,93 @@ for patch in ({"run_id": "other"}, {"gates": {**source["gates"], "M1": review}},
     invalid = observe(lambda: project({**source, **patch}), snapshot, SCHEMA)
     assert invalid["status"] == "failed" and invalid["snapshot"] is snapshot
 
-print("PASS: ENVI scoped projection, receipt evidence, dependency gating and last observation preservation.")
+# M0 -> M1 -> M2 workflow with multi-group rotation and exact session-aware attribution.
+gov_task_1 = "22222222-2222-4222-8222-222222222222"
+gov_task_2 = "33333333-3333-4333-8333-333333333333"
+w1_task_m2 = "44444444-4444-4444-8444-444444444444"
+m2_workflow = [
+    {"id": "M0", "name": "M0", "phase": "取证", "criterion": "独立验收", "authorized": True, "depends": []},
+    {"id": "M1", "name": "M1", "phase": "实现", "criterion": "独立验收", "authorized": True, "depends": ["M0"]},
+    {"id": "M2", "name": "M2", "phase": "扩展", "criterion": "独立验收", "authorized": True, "depends": ["M1"]},
+]
+m2_source = {
+    **deepcopy(with_review),
+    "workflow": m2_workflow,
+    "gates": {
+        "M0": review,
+        "M1": review,
+        "M2": {"decision": "unknown", "evidence": []},
+    },
+    "active_group_id": "group-02",
+    "groups": [
+        {"id": "group-01", "name": "M0-M1 初始组", "stages": ["M0", "M1"], "status": "completed",
+         "created_at": "2026-11-27T04:00:00Z", "archived_at": "2026-11-27T08:00:00Z",
+         "launched_by": "operator", "peers": ["worker-01"]},
+        {"id": "group-02", "name": "M2 扩展组", "stages": ["M2"], "status": "active",
+         "created_at": "2026-11-27T08:10:00Z", "launched_by": "governor", "peers": ["worker-01"]},
+    ],
+    "tasks": [
+        {"id": gov_task_1, "owner": "governor", "stage": "M1", "group_id": "group-01", "state": "completed", "title": "M1 统筹", "artifact_ids": []},
+        {"id": task_id, "owner": "worker-01", "stage": "M1", "group_id": "group-01", "state": "completed", "title": "M1 取证", "artifact_ids": []},
+        {"id": gov_task_2, "owner": "governor", "stage": "M2", "group_id": "group-02", "state": "completed", "title": "M2 拉起新组", "artifact_ids": []},
+        {"id": w1_task_m2, "owner": "worker-01", "stage": "M2", "group_id": "group-02", "state": "working", "title": "M2 原版观测", "artifact_ids": []},
+    ],
+    "invocations": [
+        # Governor call 1 in group-01 (session aaaa...)
+        {"peer": "governor", "task_id": gov_task_1, "group_id": "group-01",
+         "started_at": "2026-11-27T04:00:00Z", "finished_at": "2026-11-27T04:00:10Z",
+         "requested_model": "gpt-6.1-sol", "requested_effort": "xhigh", "verified_model": "gpt-6.1-sol", "verified_effort": "xhigh",
+         "reference": f"runs/governor/{gov_task_1}/1/invocation.json",
+         "session_key": "a" * 16, "resumed_session_key": None, "complete": True,
+         "usage": [{"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 100}]},
+        # Worker-01 call in group-01 (session bbbb...)
+        {"peer": "worker-01", "task_id": task_id, "group_id": "group-01",
+         "started_at": "2026-11-27T04:01:00Z", "finished_at": "2026-11-27T04:01:20Z",
+         "requested_model": "gpt-6.2-sol", "requested_effort": "xhigh", "verified_model": "gpt-6.2-sol", "verified_effort": "xhigh",
+         "reference": f"runs/worker-01/{task_id}/1/invocation.json",
+         "session_key": "b" * 16, "resumed_session_key": None, "complete": True,
+         "usage": [{"input_tokens": 2000, "cached_input_tokens": 500, "output_tokens": 300}]},
+        # Governor call 2 in group-02 CONTINUES session aaaa... -> must be session_delta (no double-counting!)
+        {"peer": "governor", "task_id": gov_task_2, "group_id": "group-02",
+         "started_at": "2026-11-27T08:10:00Z", "finished_at": "2026-11-27T08:10:15Z",
+         "requested_model": "gpt-6.1-sol", "requested_effort": "xhigh", "verified_model": "gpt-6.1-sol", "verified_effort": "xhigh",
+         "reference": f"runs/governor/{gov_task_2}/1/invocation.json",
+         "session_key": "a" * 16, "resumed_session_key": "a" * 16, "complete": True,
+         "usage": [{"input_tokens": 1600, "cached_input_tokens": 600, "output_tokens": 250}]},
+        # Worker-01 call in group-02 STARTS FRESH session cccc... with HIGHER counts than group-01 -> MUST be new_session (not subtracted!)
+        {"peer": "worker-01", "task_id": w1_task_m2, "group_id": "group-02",
+         "started_at": "2026-11-27T08:11:00Z", "finished_at": "2026-11-27T08:11:30Z",
+         "requested_model": "gpt-6.2-sol", "requested_effort": "xhigh", "verified_model": "gpt-6.2-sol", "verified_effort": "xhigh",
+         "reference": f"runs/worker-01/{w1_task_m2}/1/invocation.json",
+         "session_key": "c" * 16, "resumed_session_key": None, "complete": True,
+         "usage": [{"input_tokens": 3500, "cached_input_tokens": 1000, "output_tokens": 600}]},
+    ],
+}
+prices = ({"gpt-6.1-sol": [0.001, 0.005, 0.0002], "gpt-6.2-sol": [0.002, 0.01, 0.0005]}, 1)
+m2_snap = project(m2_source, prices)
+assert m2_snap["active_group_id"] == "group-02"
+assert [g["id"] for g in m2_snap["groups"]] == ["group-01", "group-02"]
+assert all("_session_key" not in c and "session_key" not in c for c in m2_snap["invocations"])
+gov_g2 = next(c for c in m2_snap["invocations"] if c["task_id"] == gov_task_2)
+w1_g2 = next(c for c in m2_snap["invocations"] if c["task_id"] == w1_task_m2)
+assert gov_g2["attribution"]["basis"] == "session_delta"
+assert gov_g2["attribution"]["tokens"] == {"input_tokens": 600, "cached_input_tokens": 400, "output_tokens": 150}
+assert w1_g2["attribution"]["basis"] == "new_session"
+assert w1_g2["attribution"]["tokens"] == {"input_tokens": 3500, "cached_input_tokens": 1000, "output_tokens": 600}
+g1_cost = sum(c["estimated_usd"] for c in m2_snap["invocations"] if c["group_id"] == "group-01")
+g2_cost = sum(c["estimated_usd"] for c in m2_snap["invocations"] if c["group_id"] == "group-02")
+total_cost = sum(c["estimated_usd"] for c in m2_snap["invocations"])
+assert abs((g1_cost + g2_cost) - total_cost) < 1e-12
+
+# M2 cannot pass if M1 is not passed.
+bad_m2 = deepcopy(m2_source)
+bad_m2["gates"]["M1"] = {"decision": "unknown", "evidence": []}
+bad_m2["gates"]["M2"] = review
+try:
+    project(bad_m2)
+except InvalidSnapshot:
+    pass
+else:
+    raise AssertionError("M2 passed without M1 passed must be rejected")
+
+print("PASS: ENVI scoped projection, multi-group session-aware attribution, dependency gating and last observation preservation.")

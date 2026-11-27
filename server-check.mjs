@@ -219,6 +219,19 @@ try{
     await writeFile(enviFile,JSON.stringify({...state,snapshot:{...snapshot,gates:{...snapshot.gates,
       M1:{decision:'passed',at,review_task_id:null,evidence:['docs/evidence/M1/review.json']}}}}));
     assert.equal((await (await fetch(endpoint)).json()).error,'state_invalid');
+    const m2Workflow=[...workflow,{id:'M2',name:'M2',phase:'扩展',criterion:'独立验证',authorized:true,depends:['M1']}];
+    const m2State={...state,snapshot:{...snapshot,workflow:m2Workflow,
+      gates:{M0:{decision:'passed',at,review_task_id:null,evidence:['docs/evidence/M0/review.json']},
+        M1:{decision:'passed',at,review_task_id:null,evidence:['docs/evidence/M1/review.json']},M2:unknown},
+      active_group_id:'group-02',
+      groups:[
+        {id:'group-01',name:'M0-M1',stages:['M0','M1'],status:'completed',created_at:at,archived_at:at,launched_by:'operator',peers:['governor']},
+        {id:'group-02',name:'M2',stages:['M2'],status:'active',created_at:at,launched_by:'governor',peers:['governor']},
+      ]}};
+    await writeFile(enviFile,JSON.stringify(m2State));
+    const liveM2=await fetch(endpoint);
+    assert.equal(liveM2.status,200);
+    assert.deepEqual(await liveM2.json(),m2State);
     assert.equal((await fetch(endpoint,{method:'POST'})).status,405);
     await assertOtherSources();
     console.log('PASS: Three-source HTTP routes remain isolated on ENVI missing, live, stale and invalid states.');

@@ -145,7 +145,18 @@ assert.match(workflowDetail(enviStages[0],enviTasks),/执行中.*验收未知.*E
 const reviewed={...envi,gates:{...envi.gates,M0:{decision:'passed',at,evidence:['docs/evidence/M0/review.json']}}};
 assert.equal(runtimeObservation({...enviState,snapshot:reviewed},null,now,enviSchema).status,'live');
 assert.deepEqual(enviWorkflowStages(reviewed,enviTasks).map(stage=>stage.status),['passed','unknown']);
-console.log('PASS: ENVI fleet, dependency, evidence, model and usage source isolation.');
+const enviM2={...reviewed,
+  workflow:[...envi.workflow,{id:'M2',name:'高阶遥感分析',phase:'扩展',criterion:'独立验证',authorized:true,depends:['M1']}],
+  gates:{M0:reviewed.gates.M0,M1:{decision:'passed',at,evidence:['docs/evidence/M1/review.json']},M2:unknown},
+  active_group_id:'group-02',
+  groups:[
+    {id:'group-01',name:'M0-M1 初始组',stages:['M0','M1'],status:'completed',created_at:at,archived_at:at,launched_by:'operator',peers:['worker-03']},
+    {id:'group-02',name:'M2 扩展组',stages:['M2'],status:'active',created_at:at,launched_by:'governor',peers:['worker-03']},
+  ],
+};
+assert.equal(runtimeObservation({...enviState,snapshot:enviM2},null,now,enviSchema).status,'live');
+assert.equal(runtimeObservation({...enviState,snapshot:{...enviM2,active_group_id:'missing'}},null,now,enviSchema).status,'failed');
+console.log('PASS: ENVI fleet, M2 multi-group, dependency, evidence, model and usage source isolation.');
 
 assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
 assert.match(markup,/CLI 回执 · 新会话用量/);

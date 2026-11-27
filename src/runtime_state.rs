@@ -73,7 +73,25 @@ struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<Vec<WorkflowStage>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    groups: Option<Vec<AgentGroup>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_group_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     codex_weekly: Option<CodexWeeklyQuota>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AgentGroup {
+    id: String,
+    name: String,
+    stages: Vec<String>,
+    status: String,
+    created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived_at: Option<String>,
+    launched_by: String,
+    peers: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -177,6 +195,8 @@ struct Task {
     review_of_task_id: Option<String>,
     callback_peer: Option<String>,
     artifact_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -224,6 +244,8 @@ struct Invocation {
     usage_gap: Option<UsageGap>,
     #[serde(skip_serializing_if = "Option::is_none")]
     estimated_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -350,15 +372,47 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
             && snapshot.run_id == "envi-personal"
             && snapshot.phases.is_none() && snapshot.responses.is_none()
             && snapshot.workflow.as_deref().is_some_and(|stages| {
-                matches!(stages, [m0, m1] if m0.id == "M0" && m0.depends.is_empty()
-                    && m1.id == "M1" && m1.depends == ["M0"])
+                stages.len() >= 2
+                    && snapshot.gates.len() == stages.len()
+                    && stages.iter().enumerate().all(|(idx, st)| {
+                        let expected_id = format!("M{idx}");
+                        let valid_deps = if idx == 0 {
+                            st.depends.is_empty()
+                        } else {
+                            !st.depends.is_empty()
+                                && st.depends.iter().all(|dep| {
+                                    (0..idx).any(|prev| dep == &format!("M{prev}"))
+                                })
+                        };
+                        let valid_gate = snapshot.gates.get(&expected_id).is_some_and(|gate| {
+                            !matches!(gate.decision, Decision::Passed)
+                                || (gate.at.is_some()
+                                    && !gate.evidence.is_empty()
+                                    && st.depends.iter().all(|dep| {
+                                        snapshot
+                                            .gates
+                                            .get(dep)
+                                            .is_some_and(|g| matches!(g.decision, Decision::Passed))
+                                    }))
+                        });
+                        st.id == expected_id && valid_deps && valid_gate
+                    })
             })
-            && snapshot.gates.len() == 2
-            && ["M0", "M1"].iter().all(|id| snapshot.gates.get(*id).is_some_and(|gate| {
-                !matches!(gate.decision, Decision::Passed) || (gate.at.is_some() && !gate.evidence.is_empty())
-            }))
-            && (!matches!(snapshot.gates["M1"].decision, Decision::Passed)
-                || matches!(snapshot.gates["M0"].decision, Decision::Passed)),
+            && snapshot.groups.as_deref().map_or(snapshot.active_group_id.is_none(), |groups| {
+                !groups.is_empty()
+                    && groups.iter().all(|g| {
+                        !g.id.is_empty()
+                            && g.id.len() <= 40
+                            && g.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                            && matches!(g.status.as_str(), "active" | "completed" | "archived")
+                            && !g.stages.is_empty()
+                            && !g.peers.is_empty()
+                    })
+                    && snapshot
+                        .active_group_id
+                        .as_deref()
+                        .map_or(true, |aid| groups.iter().any(|g| g.id == aid))
+            }),
         _ => snapshot.gates.len() == 13
             && (0..13).all(|stage| snapshot.gates.contains_key(&format!("P{stage}")))
             && snapshot.phases.is_none() && snapshot.responses.is_none() && snapshot.workflow.is_none(),
