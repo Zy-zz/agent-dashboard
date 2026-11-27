@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
-  altiumSchema,altiumWorkflowStages,callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
+  altiumSchema,altiumWorkflowStages,enviSchema,enviWorkflowStages,callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
   runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
 } from './src/runtime.mjs';
 
@@ -109,6 +109,44 @@ const altiumPlot=runtimeChartPlot(altiumTracks,320,{source:'altium_responses'}).
 assert.match(altiumPlot,/data-axis-max="rate">未知/);
 assert.match(altiumPlot,/data-axis-label="cost">Cost.*data-axis-max="cost">\$0\.75/s);
 assert.match(altiumPlot,/data-chart-point="0" style=/,'cost points remain keyboard accessible without measured TPS');
+
+const unknown={decision:'unknown',at:null,review_task_id:null,evidence:[]};
+const enviSource='a2a:crucible-win-17:envi-personal';
+const enviRef=`runs/worker-03/${worker}/1/invocation.json`;
+const envi={at,source_id:enviSource,run_id:'envi-personal',protocol:'0.3.0',
+  machine:{id:'a2a:crucible-win-17',name:'CRUCIBLE-WIN-17',os:'Windows'},
+  agents:[{id:'governor',role:'coordination',model:'gpt-6.1-sol',effort:'xhigh'},
+    {id:'worker-03',role:'workstation-ui',model:'gpt-6.2-sol',effort:'xhigh'}],
+  tasks:[{...snapshot.tasks[0],stage:'M0',state:'working',title:'ENVI 原版取证',assignment:undefined}],
+  gates:{M0:unknown,M1:unknown},workflow:[
+    {id:'M0',name:'原版取证与验收基线',phase:'ENVI',criterion:'独立审查取证',authorized:true,depends:[]},
+    {id:'M1',name:'首条独立工作流',phase:'ENVI',criterion:'独立端到端验证',authorized:true,depends:['M0']},
+  ],invocations:[{...snapshot.invocations[0],reference:enviRef,requested_effort:'xhigh',verified_effort:'high',attribution:undefined}]};
+const enviState={...state,schema:enviSchema,snapshot:envi};
+assert.equal(runtimeObservation(enviState,null,now,enviSchema).status,'live');
+assert.equal(runtimeObservation(enviState,null,now+30_001,enviSchema).status,'stale');
+assert.equal(runtimeObservation({...enviState,snapshot:{...envi,gates:{...envi.gates,M1:{decision:'passed',at,evidence:['docs/review.json']}}}},null,now,enviSchema).status,'failed');
+const trio=runtimeFleet(snapshot,definition,altium,envi);
+assert.deepEqual(trio.machines.map(machine=>machine.name),['zy-windows-02','zy-windows-01','CRUCIBLE-WIN-17']);
+assert.equal(new Set(trio.roles.map(role=>role.id)).size,trio.roles.length);
+assert.deepEqual(trio.calls.map(call=>call.uiIndex),[0,1]);
+assert.equal(runtimeSummaryMarkup(trio),runtimeSummaryMarkup(fleet),'ENVI receipts cannot alter VASP totals');
+const enviTasks=trio.tasks.filter(task=>task.cluster_id===enviSource);
+const enviRole=trio.roles.find(role=>role.envi&&role.peer==='worker-03');
+const expandedStyle={expanded:true,showTasks:false,related:true,matched:true,color:{accent:'#35529B',line:'#8EADF1'}};
+assert.match(runtimeRoleMarkup(enviRole,trio,expandedStyle),/TPS <b>未知.*Cost <b>未知.*gpt-6\.2-sol · xhigh · 已请求.*已验证 <b>gpt-6\.2-sol · high.*工作站界面/s);
+assert.match(runtimeRoleMarkup(trio.roles.find(role=>role.envi&&role.peer==='governor'),trio,expandedStyle),/gpt-6\.1-sol · xhigh · 已请求.*暂无回执证明/s);
+const enviTaskInfo=runtimeTechnicalMarkup('task',enviTasks[0],trio);
+assert.ok(enviTaskInfo.includes(enviRef)&&!enviTaskInfo.includes(receipt));
+const enviStages=enviWorkflowStages(envi,enviTasks);
+assert.deepEqual(enviStages.map(stage=>stage.status),['in_progress','awaiting_dependency']);
+assert.match(workflowDiagram(enviStages,'M1',2),/data-workflow-edge="M0-M1"/);
+assert.match(workflowDetail(enviStages[0],enviTasks),/执行中.*验收未知.*ENVI 原版取证/s);
+const reviewed={...envi,gates:{...envi.gates,M0:{decision:'passed',at,evidence:['docs/evidence/M0/review.json']}}};
+assert.equal(runtimeObservation({...enviState,snapshot:reviewed},null,now,enviSchema).status,'live');
+assert.deepEqual(enviWorkflowStages(reviewed,enviTasks).map(stage=>stage.status),['passed','unknown']);
+console.log('PASS: ENVI fleet, dependency, evidence, model and usage source isolation.');
+
 assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
 assert.match(markup,/CLI 回执 · 新会话用量/);
 for(const value of [worker,callback,artifact,receipt])assert.ok(!markup.includes(value));
@@ -314,8 +352,8 @@ for (const decision of ['passed','failed']) {
 }
 const html = read('./src/index.html');
 assert.match(html, /id="open-workflow"[^>]*>总流程<\/button>/);
-assert.match(html, /<dialog id="workflow-dialog"/);
-assert.equal((html.match(/id="workflow-detail"/g) ?? []).length,1);
+assert.match(html, /id="dag-view"/);
+assert.equal((html.match(/id="inspector"/g) ?? []).length,1);
 console.log('PASS: runtime HTTP response handling, partial usage and rate gaps, readable tasks, opt-in IDs, callbacks, gate authority and 13-node workflow.');
 
 if (process.argv[2]) {

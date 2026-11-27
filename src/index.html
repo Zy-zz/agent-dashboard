@@ -1,27 +1,150 @@
 <!doctype html>
-<html lang="zh-CN" data-runtime-mode="demo"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Agents</title><link rel="stylesheet" href="style.css"><script type="module" src="app.js"></script></head><body>
-<header class="app-header"><a class="wordmark icon-button" href="index.html" aria-label="Agent 工作台" title="Agent 工作台"><span aria-hidden="true">◈</span></a><span class="run-id" id="run-code"></span><div id="run-summary" class="run-summary" aria-label="运行摘要"></div><div class="header-actions"><button id="open-workflow" class="workflow-toggle" type="button" aria-haspopup="dialog" aria-controls="workflow-dialog" aria-expanded="false">总流程</button><button id="toggle-search" class="icon-button" data-icon="search" aria-label="搜索" title="搜索 /" aria-expanded="false"></button><button id="toggle-tasks" class="icon-button" data-icon="tasks" aria-label="显示任务" title="显示任务" aria-pressed="false"></button><button id="toggle-metrics" class="icon-button" data-icon="chart" aria-label="隐藏时间图" title="隐藏时间图" aria-pressed="true"></button><button id="fit-view" class="icon-button" data-icon="fit" aria-label="适应画布" title="适应画布 F"></button><button id="reset-layout" class="layout-reset" type="button" title="重置布局并适应画布">重置布局</button><span class="demo-indicator" aria-label="模拟数据" title="模拟数据"></span><a class="icon-button" href="design.html" data-icon="book" aria-label="设计依据" title="设计依据"></a></div></header>
-<main class="workspace"><div id="runtime-source" class="runtime-source" role="status" hidden></div>
-<section id="viewport" class="viewport" aria-label="角色协作画布">
-<div class="canvas-top"><span id="graph-count" class="sr-only"></span><details class="layer-menu"><summary class="icon-button" data-icon="layers" aria-label="关系图层" title="关系图层"></summary><div class="layer-controls" aria-label="关系图层"><label><input type="checkbox" data-layer="delegates" checked><span class="legend-line"></span>从属</label><label><input type="checkbox" data-layer="message" checked><span class="legend-line dashed"></span>通信</label><label><input type="checkbox" data-layer="dependency"><span class="legend-line dotted"></span>依赖</label></div></details></div>
-<div id="search-control" class="canvas-search" hidden><input id="search" type="search" placeholder="机器、集群、角色、任务" aria-label="搜索机器、集群、角色、任务、实例"><span id="search-result" class="search-result" aria-live="polite"></span></div>
-<div id="world" class="world"><div id="machine-groups"></div><div id="cluster-groups"></div><svg id="edges" class="edges" role="img" aria-label="角色间关系"></svg><div id="edge-labels"></div><div id="nodes"></div></div><div id="edge-lens" class="edge-lens" hidden></div><div id="runtime-empty" class="runtime-empty" hidden>暂无运行时快照</div><div id="empty-search" class="empty-search" hidden>没有匹配项</div>
-<div class="canvas-bottom"><div class="zoom-controls"><button id="zoom-out" aria-label="缩小画布" title="缩小" data-icon="minus"></button><output id="zoom-value" aria-label="画布缩放比例">100%</output><button id="zoom-in" aria-label="放大画布" title="放大" data-icon="plus"></button></div></div>
-</section>
-<section id="metrics-dock" class="metrics-dock" aria-label="全部机器 TPS 与费用时间图"><h2 class="sr-only">TPS 与费用时间图</h2>
-<div id="chart-handle" class="chart-handle"><button id="chart-move" class="icon-button" data-icon="grip" aria-label="移动时间图，方向键调整位置" title="拖动 · 方向键移动"></button><span class="chart-window-icon" title="全部机器的汇总指标" data-icon="chart" aria-hidden="true"></span><select id="chart-machine" aria-label="用量机器" hidden><option value="vasp">VASP · Windows 02</option><option value="altium">Altium · Windows 01</option></select><select id="chart-range" aria-label="时间范围"><option value="5">最近 5 分钟</option><option value="15">最近 15 分钟</option><option value="all">全程</option><option value="custom">自定义时间</option></select><button id="chart-close" class="icon-button" data-icon="reset" aria-label="关闭时间图" title="关闭时间图"></button></div>
-<div id="chart-custom" class="chart-custom" hidden><input id="chart-from" type="time" aria-label="开始时间" required><span aria-hidden="true">—</span><input id="chart-to" type="time" aria-label="结束时间" required></div>
-<div class="chart-readout"><span class="chart-key tps-key"><span id="chart-tps-label">TPS</span> <strong id="chart-tps">—</strong><small>tok/s</small></span><span class="chart-key cost-key">Cost <strong id="chart-cost">—</strong><small id="chart-cost-unit">/5m</small></span><span id="chart-time" class="chart-time">5m</span><button id="chart-reset" class="icon-button" data-icon="reset" aria-label="清除时间点选择" title="清除选择" hidden></button></div><div id="runtime-chart-legend" class="runtime-chart-legend" role="group" aria-label="用量图范围" hidden></div><div id="time-chart" class="time-chart"></div></section>
-</main>
-<dialog id="workflow-dialog" class="workflow-dialog" aria-labelledby="workflow-title">
-  <header class="workflow-header"><h2 id="workflow-title">总流程</h2><form method="dialog"><button class="icon-button" aria-label="关闭总流程">×</button></form></header>
-  <div id="workflow-machines" class="workflow-machines" role="group" aria-label="总流程机器" hidden><button type="button" data-workflow-machine="vasp" aria-pressed="true">VASP · Windows 02</button><button type="button" data-workflow-machine="altium" aria-pressed="false">Altium · Windows 01</button></div>
-  <div id="workflow-source" class="runtime-source"></div>
-  <div class="workflow-content"><div id="workflow-graph" class="workflow-graph"></div><section id="workflow-detail" class="workflow-detail" aria-label="选中阶段详情" aria-live="polite"></section></div>
-</dialog>
-<dialog id="runtime-technical-dialog" class="runtime-technical-dialog" aria-labelledby="runtime-technical-title">
-  <header class="workflow-header"><h2 id="runtime-technical-title">技术详情</h2><form method="dialog"><button class="icon-button" aria-label="关闭技术详情">×</button></form></header>
-  <div id="runtime-technical-content" class="runtime-technical-content"></div>
-</dialog>
-<div id="runtime-id-tooltip" class="runtime-id-tooltip" role="tooltip" popover="manual"></div>
-<script type="application/json" id="workflow-definition">[]</script><div id="announcement" class="sr-only" aria-live="polite"></div></body></html>
+<html lang="zh-CN" data-runtime-mode="demo"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Agent Workbench</title><link rel="stylesheet" href="style.css"><script type="module" src="app.js"></script></head><body>
+<div class="app-shell" id="app">
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="index.html" title="Agent 工作台">
+        <span class="brand-mark" aria-hidden="true">◈</span>
+        <span class="brand-title">Agent Workbench</span>
+      </a>
+      <div class="seg-group" id="scope-group" role="tablist" aria-label="画布范围"></div>
+      <div class="seg-group" role="tablist" aria-label="主视图">
+        <button class="seg-btn active" type="button" data-view="topology">拓扑</button>
+        <button class="seg-btn" type="button" id="open-workflow" data-view="dag">总流程</button>
+        <button class="seg-btn" type="button" data-view="traces">时间线</button>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="kpi-strip" id="global-kpi" aria-label="运行摘要"></div>
+    </div>
+
+    <div class="topbar-right">
+      <button class="icon-btn" type="button" id="open-cmd" title="搜索 (⌘K 或 /)"><span>⌕</span><span class="kbd">⌘K</span></button>
+      <button class="icon-btn active" type="button" id="toggle-inspector" title="切换右侧检查器">检查器</button>
+      <a class="icon-btn" href="design.html" title="设计依据">依据</a>
+      <button class="live-pill" type="button" id="live-pill" title="运行连接与刷新状态">
+        <span class="pulse-dot"></span>
+        <span id="live-clock">DEMO</span>
+      </button>
+    </div>
+  </header>
+
+  <nav class="stage-rail" id="stage-rail" aria-label="阶段进度">
+    <button class="rail-meta" id="rail-switch" type="button" title="点击快速切换焦点机器">
+      <span class="rail-cluster-name" id="rail-label">—</span>
+      <span class="rail-progress" id="rail-progress">0/0</span>
+      <span class="rail-swap" aria-hidden="true">⇄</span>
+    </button>
+    <div class="rail-track" id="stage-rail-track"></div>
+  </nav>
+
+  <main class="workspace-body">
+    <div class="stage-column">
+      <section class="canvas-area" id="topology-view" aria-label="角色协作画布">
+        <div class="hud-top-left">
+          <div class="layer-chips" role="group" aria-label="关系图层">
+            <button class="layer-chip on" type="button" data-layer="dispatch"><span class="line-swatch"></span>派单</button>
+            <button class="layer-chip on" type="button" data-layer="callback"><span class="line-swatch callback"></span>回调</button>
+            <button class="layer-chip" type="button" data-layer="dep"><span class="line-swatch dep"></span>依赖</button>
+          </div>
+        </div>
+
+        <div class="canvas-world" id="canvas-world">
+          <div id="clusters-layer"></div>
+          <svg class="edges-svg" id="edges-svg" role="img" aria-label="角色间关系"></svg>
+          <div id="edge-badges-layer"></div>
+          <div id="nodes-layer"></div>
+        </div>
+        <div class="runtime-empty" id="runtime-empty" hidden>等待运行时快照…</div>
+
+        <div class="hud-bottom-right">
+          <div class="zoom-hud">
+            <button class="zoom-btn" type="button" id="zoom-out" aria-label="缩小画布" title="缩小">−</button>
+            <output class="zoom-readout" id="zoom-val" aria-label="画布缩放比例">100%</output>
+            <button class="zoom-btn" type="button" id="zoom-in" aria-label="放大画布" title="放大">+</button>
+            <button class="zoom-btn zoom-fit-btn" type="button" id="zoom-fit" title="适应画布 (F)">适应</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="alt-view" id="dag-view" aria-label="总流程阶段图" hidden></section>
+      <section class="alt-view" id="traces-view" aria-label="并行执行时间线" hidden></section>
+
+      <section class="telemetry-dock" id="telemetry-dock" aria-label="实时用量遥测">
+        <div class="dock-bar">
+          <div class="dock-left">
+            <button class="dock-title" type="button" id="toggle-dock">
+              <span id="dock-chevron" aria-hidden="true">▾</span>
+              <span>遥测</span>
+            </button>
+            <div class="seg-group" id="dock-machine-group" role="tablist" aria-label="遥测机器切换"></div>
+            <div class="dock-metrics-inline">
+              <span id="dock-tps-wrap">TPS <b id="dock-tps">—</b></span>
+              <span id="dock-cost-wrap">Cost <b id="dock-cost">—</b></span>
+              <span class="dock-cov" id="dock-cov"></span>
+            </div>
+          </div>
+          <div class="dock-right">
+            <div class="dock-chip-row" id="peer-filter-row" role="group" aria-label="角色筛选"></div>
+            <div class="seg-group" role="group" aria-label="时间范围">
+              <button class="seg-btn dock-range-btn" type="button" data-range="15">15m</button>
+              <button class="seg-btn dock-range-btn" type="button" data-range="60">1h</button>
+              <button class="seg-btn dock-range-btn active" type="button" data-range="all">全程</button>
+            </div>
+          </div>
+        </div>
+        <div class="dock-body">
+          <div class="chart-pane">
+            <div class="chart-pane-head">
+              <span class="chart-pane-title">Output TPS (tok/s)</span>
+              <span class="chart-pane-val" id="chart-tps-peak">—</span>
+            </div>
+            <div class="chart-svg-wrap" id="tps-chart-wrap"></div>
+          </div>
+          <div class="chart-pane">
+            <div class="chart-pane-head">
+              <span class="chart-pane-title">Cumulative Est. Cost (USD)</span>
+              <span class="chart-pane-val" id="chart-cost-total">—</span>
+            </div>
+            <div class="chart-svg-wrap" id="cost-chart-wrap"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="inspector" id="inspector" aria-label="上下文检查器"></aside>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="cmd-modal" hidden>
+  <div class="cmd-box" role="dialog" aria-label="快速搜索">
+    <div class="cmd-input-row">
+      <span class="cmd-icon" aria-hidden="true">⌕</span>
+      <input class="cmd-input" id="cmd-input" type="search" placeholder="搜索机器、角色、阶段或任务…" autocomplete="off">
+      <span class="kbd">ESC</span>
+    </div>
+    <div class="cmd-results" id="cmd-results"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="tech-modal" hidden>
+  <div class="dispatch-dialog" role="dialog" aria-labelledby="tech-title">
+    <div class="dispatch-head">
+      <div>
+        <div class="dispatch-title" id="tech-title">详情</div>
+        <div class="mono dispatch-meta" id="tech-meta"></div>
+      </div>
+      <div class="dispatch-head-actions">
+        <button class="mini-btn" type="button" id="copy-tech" hidden>复制正文</button>
+        <button class="insp-close" type="button" id="close-tech" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <div class="dispatch-body" id="tech-body"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="application/json" id="workflow-definition">[]</script>
+<div id="announcement" class="sr-only" aria-live="polite"></div>
+</body></html>

@@ -142,8 +142,8 @@ export function resetRolePositions(data, saved){
   }else{
     for(const role of data.roles)saved.delete(rolePositionKey(data,role));
   }
-  if(data.altium){
-    const scope=JSON.stringify([data.altium.source_id,data.altium.run_id]).slice(0,-1)+',';
+  for(const source of [data.altium,data.envi].filter(Boolean)){
+    const scope=JSON.stringify([source.source_id,source.run_id]).slice(0,-1)+',';
     for(const key of saved.keys())if(key.startsWith(scope))saved.delete(key);
   }
 }

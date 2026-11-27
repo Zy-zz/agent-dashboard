@@ -2,10 +2,12 @@
 
 import math
 import re
+from pathlib import Path
 
 from runtime_collector import (
     MODEL, PEER, STATES, TYPES, UUID, InvalidSnapshot, choice, collector_parser,
-    display_text, entries, fetch_snapshot, match, object_fields, observe, run_collector, utc_stamp,
+    display_text, entries, fetch_snapshot, match, object_fields, observe,
+    read_flowline_prices, run_collector, utc_stamp,
 )
 
 SCHEMA = "altium-dashboard-runtime-v1"
@@ -105,7 +107,24 @@ def workflow(raw, a2a):
     return list(phases.values()), gates
 
 
-def response_usage(requests, agents):
+def fallback_usd(req, rates):
+    if not rates:
+        return None
+    model = match(req.get("model"), MODEL)
+    row = rates.get(model) if model else None
+    input_tokens = count(req.get("input_tokens"))
+    output_tokens = count(req.get("output_tokens"))
+    cached_tokens = count(req.get("cached_input_tokens"))
+    if cached_tokens is None and input_tokens is not None:
+        cached_tokens = 0
+    if row is None or None in (input_tokens, output_tokens, cached_tokens) or cached_tokens > input_tokens:
+        return None
+    input_rate, output_rate, cached_rate = row
+    estimate = (input_tokens - cached_tokens) * input_rate + output_tokens * output_rate + cached_tokens * cached_rate
+    return estimate if math.isfinite(estimate) and estimate >= 0 else None
+
+
+def response_usage(requests, agents, rates=None):
     samples = {}
     for req in map(object_fields, requests):
         peer = match(req.get("peer_id"), PEER)
@@ -122,13 +141,15 @@ def response_usage(requests, agents):
         if start and end and output is not None:
             sample.update(start=start, output_tokens=output)
         usd = metric(req.get("estimate_usd"))
+        if usd is None:
+            usd = fallback_usd(req, rates)
         if usd is not None:
             sample["usd"] = usd
         samples.setdefault(response_id, sample)
     return list(samples.values())
 
 
-def project(raw):
+def project(raw, price_table=None):
     raw = object_fields(raw)
     a2a = object_fields(raw.get("a2a"))
     runtime_at = timestamp(a2a.get("runtime_at"))
@@ -160,6 +181,23 @@ def project(raw):
         if task["type"] == "callback" and original and original["owner"] == task["source_peer"]:
             original["callback_peer"] = task["owner"]
 
+    rates = price_table[0] if price_table else None
+    responses = response_usage(entries(a2a.get("requests")), agents, rates)
+    if rates:
+        by_peer = {}
+        for sample in responses:
+            bucket = by_peer.setdefault(sample["peer"], [0, 0, 0.0])
+            bucket[0] += 1
+            if "usd" in sample:
+                bucket[1] += 1
+                bucket[2] += sample["usd"]
+        for peer, summary in agents.items():
+            total, priced, usd_sum = by_peer.get(peer, (0, 0, 0.0))
+            if priced and (summary["priced_responses"] is None or priced > summary["priced_responses"]):
+                summary["response_count"] = max(summary["response_count"] or 0, total)
+                summary["priced_responses"] = priced
+                summary["cost_usd"] = usd_sum
+
     machine = object_fields(raw.get("machine"))
     phases, gates = workflow(raw, a2a)
     run = f"altium-personal-{root}"
@@ -174,15 +212,18 @@ def project(raw):
         "gates": gates,
         "invocations": [],
         "phases": phases,
-        "responses": response_usage(entries(a2a.get("requests")), agents),
+        "responses": responses,
     }
 
 
 def main():
     parser = collector_parser(__doc__)
+    parser.add_argument("--flowline-prices", type=Path)
     args = parser.parse_args()
     return run_collector(parser, args, lambda previous: observe(
-        lambda: project(fetch_snapshot(8765, "/api/dashboard", timeout=65)), previous, SCHEMA, STALE_SECONDS,
+        lambda: project(fetch_snapshot(8765, "/api/dashboard", timeout=65),
+                        read_flowline_prices(args.flowline_prices)),
+        previous, SCHEMA, STALE_SECONDS,
     ))
 
 

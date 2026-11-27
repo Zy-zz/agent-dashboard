@@ -1,6 +1,6 @@
 # Agent Dashboard
 
-协作画布按机器、集群和角色显示 VASP 与可选的 Altium 运行时。顶部「总流程」打开 VASP P0–P12 的阶段依赖图。选中阶段后，固定详情区显示验收条件、前置阶段、已分配任务和证据引用。
+协作画布按机器、集群和角色显示 VASP 与可选的 Altium、ENVI 运行时。顶部「总流程」按机器选择阶段依赖图。选中阶段后，固定详情区显示验收条件、前置阶段、已分配任务和证据引用。
 
 ## Mac 实时运行
 
@@ -63,6 +63,16 @@ python3 -B "$dashboard_checkout/altium_collector.py" --state "$dashboard_data/al
 两个来源独立显示状态。「总流程」按机器切换，Altium 显示源看板的阶段状态和验收决定。用量图也可以按机器、角色和时间范围切换。Altium 曲线使用可归因的 A2A 已完成响应，按分钟累计已计价费用，响应缺少匹配计时时显示 TPS「未知」。角色卡使用源看板的当前角色汇总，曲线涵盖同一机器可归因的历史响应。顶部的 Altium 链接打开项目进度及请求明细。
 
 Windows 的 Altium 源看板串行重建快照。Mac 转发多个读者的请求时可共享一次抓取，避免排队。Altium 的源时间和采集文件超过 60 秒时显示过期，VASP 的阈值为 30 秒。
+
+### 接入 ENVI
+
+将 CRUCIBLE-WIN-17 的 ENVI dashboard bridge 转发到本机 `127.0.0.1:47930` 后，启动独立采集器。
+
+```sh
+python3 -B "$dashboard_checkout/envi_collector.py" --state "$dashboard_data/envi-state.json"
+```
+
+保留现有状态文件参数，增加 `--envi-state "$dashboard_data/envi-state.json"`。`GET /api/runtime/envi` 只读返回该状态。在「总流程」和用量图选择 ENVI，M0、M1 定义来自 ENVI 运行时，M1 依赖 M0 的验收通过。任务完成不等于验收。角色卡区分已请求配置与回执验证值，未提供可归因用量时 TPS 和费用显示未知。ENVI 快照和采集文件的过期阈值是 30 秒。
 
 另一个终端可用以下命令核对运行时接口的状态和来源。
 

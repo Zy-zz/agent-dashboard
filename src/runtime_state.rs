@@ -13,6 +13,7 @@ use std::{
 
 pub const VASP_SCHEMA: &str = "vasp-dashboard-runtime-v1";
 pub const ALTIUM_SCHEMA: &str = "altium-dashboard-runtime-v1";
+pub const ENVI_SCHEMA: &str = "envi-dashboard-runtime-v1";
 const MAX_STATE: u64 = 2 * 1024 * 1024;
 const MAX_ASSIGNMENT_CHARS: usize = 16_000;
 const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -69,6 +70,19 @@ struct Snapshot {
     phases: Option<Vec<AltiumPhase>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     responses: Option<Vec<AltiumResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow: Option<Vec<WorkflowStage>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WorkflowStage {
+    id: String,
+    name: String,
+    phase: String,
+    criterion: String,
+    authorized: bool,
+    depends: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -311,14 +325,27 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "state exceeds size limit"));
     }
     let mut state: State = serde_json::from_slice(&bytes)?;
-    let valid_snapshot = state.snapshot.as_ref().map_or(true, |snapshot| {
-        if schema == ALTIUM_SCHEMA {
-            return snapshot.machine.id == "a2a:zy-windows-01"
-                && snapshot.invocations.is_empty() && snapshot.pricing.is_none();
-        }
-        snapshot.gates.len() == 13
+    let valid_snapshot = state.snapshot.as_ref().map_or(true, |snapshot| match schema {
+        ALTIUM_SCHEMA => snapshot.machine.id == "a2a:zy-windows-01"
+            && snapshot.invocations.is_empty() && snapshot.pricing.is_none() && snapshot.workflow.is_none(),
+        ENVI_SCHEMA => snapshot.machine.id == "a2a:crucible-win-17"
+            && snapshot.machine.name == "CRUCIBLE-WIN-17"
+            && snapshot.source_id == "a2a:crucible-win-17:envi-personal"
+            && snapshot.run_id == "envi-personal"
+            && snapshot.phases.is_none() && snapshot.responses.is_none() && snapshot.pricing.is_none()
+            && snapshot.workflow.as_deref().is_some_and(|stages| {
+                matches!(stages, [m0, m1] if m0.id == "M0" && m0.depends.is_empty()
+                    && m1.id == "M1" && m1.depends == ["M0"])
+            })
+            && snapshot.gates.len() == 2
+            && ["M0", "M1"].iter().all(|id| snapshot.gates.get(*id).is_some_and(|gate| {
+                !matches!(gate.decision, Decision::Passed) || (gate.at.is_some() && !gate.evidence.is_empty())
+            }))
+            && (!matches!(snapshot.gates["M1"].decision, Decision::Passed)
+                || matches!(snapshot.gates["M0"].decision, Decision::Passed)),
+        _ => snapshot.gates.len() == 13
             && (0..13).all(|stage| snapshot.gates.contains_key(&format!("P{stage}")))
-            && snapshot.phases.is_none() && snapshot.responses.is_none()
+            && snapshot.phases.is_none() && snapshot.responses.is_none() && snapshot.workflow.is_none(),
     });
     if state.schema != schema
         || !valid_snapshot
@@ -333,7 +360,7 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
             task.summary = task.summary.take().filter(|value| safe_task_text(value, 200));
             let is_callback = task.task_type.as_deref() == Some("callback");
             task.assignment = task.assignment.take().filter(|assignment| {
-                !is_callback
+                schema != ENVI_SCHEMA && !is_callback
                     && !assignment.text.trim().is_empty()
                     && assignment.text.chars().count() <= MAX_ASSIGNMENT_CHARS
                     && assignment.text.chars().all(|c| {

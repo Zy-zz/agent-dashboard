@@ -136,6 +136,17 @@ class CollectorCheck(unittest.TestCase):
         self.assertEqual(snapshot["gates"]["P9"]["decision"], "failed")
         self.assertEqual(snapshot["gates"]["P9"]["evidence"], [])
         self.assertEqual(snapshot["responses"], [{"peer": "worker-03", "at": at, "usd": 0.25}])
+        unpriced_source = {
+            **source,
+            "a2a": {
+                **source["a2a"],
+                "requests": [{**response, "response_id": "resp_unpriced", "estimate_usd": None,
+                              "model": "gpt-6.2-sol", "input_tokens": 1000, "cached_input_tokens": 400,
+                              "output_tokens": 200}],
+            },
+        }
+        priced_fallback = altium.project(unpriced_source, ({"gpt-6.2-sol": [0.002, 0.01, 0.0005]}, 1))
+        self.assertAlmostEqual(priced_fallback["responses"][0]["usd"], 600 * 0.002 + 200 * 0.01 + 400 * 0.0005)
         start = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat().replace("+00:00", "Z")
         timed = altium.response_usage([{**response, "started_utc": start, "ended_utc": at}], {"worker-03": True})
         self.assertEqual(timed[0]["start"], start)

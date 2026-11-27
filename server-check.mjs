@@ -11,6 +11,7 @@ const binary=join(root,'target','release',process.platform==='win32'?'agent-dash
 const directory=await mkdtemp(join(root,'target','dashboard-http-check-'));
 const stateFile=join(directory,'runtime-state.json');
 const altiumFile=join(directory,'altium-state.json');
+const enviFile=join(directory,'envi-state.json');
 const pending=join(directory,'.pending-state');
 
 async function withServer(args, check){
@@ -60,7 +61,7 @@ try{
     const head=await fetch(base,{method:'HEAD'});
     assert.equal(head.status,200);assert.equal(await head.text(),'');
     assert.equal(Number(head.headers.get('content-length')),(await readFile(join(root,'dist','index.html'))).length);
-    for(const path of ['missing','Cargo.toml','src/app.js','api/runtime','api/runtime/altium'])assert.equal((await fetch(base+path)).status,404,path);
+    for(const path of ['missing','Cargo.toml','src/app.js','api/runtime','api/runtime/altium','api/runtime/envi'])assert.equal((await fetch(base+path)).status,404,path);
     assert.equal((await fetch(base,{method:'POST'})).status,405);
     console.log('PASS: Rust HTTP assets, MIME types, HEAD, 404/405 and operation without an asset directory.');
   });
@@ -155,6 +156,7 @@ try{
     assert.equal(missing.status,503);
     assert.equal((await missing.json()).schema,'altium-dashboard-runtime-v1');
     assert.match(await (await fetch(base)).text(),/data-runtime-mode="live" data-altium="live"/);
+    assert.equal((await fetch(base+'api/runtime/envi')).status,404);
     const at=new Date().toISOString(),run='altium-personal-11111111-1111-4111-8111-111111111111';
     const snapshot={at,source_id:'a2a:zy-windows-01:'+run,run_id:run,protocol:'A2A',campaign_state:null,
       machine:{id:'a2a:zy-windows-01',name:'zy-windows-01',os:null},
@@ -181,8 +183,48 @@ try{
     assert.equal((await fetch(endpoint,{method:'POST'})).status,405);
     console.log('PASS: Optional Altium runtime route serves its own validated state independently of VASP.');
   });
+
+  await withServer(['--runtime-state',stateFile,'--altium-state',altiumFile,'--envi-state',enviFile],async base=>{
+    const at=new Date().toISOString(),schema='envi-dashboard-runtime-v1';
+    const unknown={decision:'unknown',at:null,review_task_id:null,evidence:[]};
+    const workflow=['M0','M1'].map((id,index)=>({id,name:id,phase:'ENVI',criterion:'独立验证',authorized:true,depends:index?['M0']:[]}));
+    const snapshot={at,source_id:'a2a:crucible-win-17:envi-personal',run_id:'envi-personal',protocol:'0.3.0',campaign_state:'active',
+      machine:{id:'a2a:crucible-win-17',name:'CRUCIBLE-WIN-17',os:'Windows'},
+      agents:[{id:'governor',role:'coordination',model:'gpt-6.1-sol',effort:'xhigh'}],tasks:[],invocations:[],
+      gates:{M0:unknown,M1:unknown},workflow};
+    const state={schema,status:'live',error:null,checked_at:at,snapshot};
+    const {workflow:_,...other}=snapshot;
+    await publish({...state,schema:'vasp-dashboard-runtime-v1',snapshot:{...other,source_id:'a2a:zy-windows-02:vasp-personal',run_id:'vasp-personal',
+      machine:{id:'a2a:zy-windows-02',name:'zy-windows-02',os:null},gates:Object.fromEntries(Array.from({length:13},(_,i)=>[`P${i}`,unknown]))}});
+    await utimes(altiumFile,new Date(),new Date());
+    const assertOtherSources=async()=>{
+      for(const [path,type] of [['api/runtime','vasp'],['api/runtime/altium','altium']]){
+        const response=await fetch(base+path);
+        assert.equal(response.status,200);
+        assert.equal((await response.json()).schema,`${type}-dashboard-runtime-v1`);
+      }
+    };
+    const endpoint=base+'api/runtime/envi';
+    for(const path of ['','index.html'])assert.match(await (await fetch(base+path)).text(),/data-runtime-mode="live" data-altium="live" data-envi="live"/);
+    assert.equal((await fetch(endpoint)).status,503);
+    await assertOtherSources();
+    await writeFile(enviFile,JSON.stringify(state));
+    const live=await fetch(endpoint);
+    assert.equal(live.status,200);
+    assert.equal(live.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await live.json(),state);
+    const old=new Date(Date.now()-31_000);
+    await utimes(enviFile,old,old);
+    assert.equal((await (await fetch(endpoint)).json()).error,'collector_stale');
+    await writeFile(enviFile,JSON.stringify({...state,snapshot:{...snapshot,gates:{...snapshot.gates,
+      M1:{decision:'passed',at,review_task_id:null,evidence:['docs/evidence/M1/review.json']}}}}));
+    assert.equal((await (await fetch(endpoint)).json()).error,'state_invalid');
+    assert.equal((await fetch(endpoint,{method:'POST'})).status,405);
+    await assertOtherSources();
+    console.log('PASS: Three-source HTTP routes remain isolated on ENVI missing, live, stale and invalid states.');
+  });
 }finally{
-  for(const path of [pending,stateFile,altiumFile]){
+  for(const path of [pending,stateFile,altiumFile,enviFile]){
     await unlink(path).catch(error=>{if(error.code!=='ENOENT')throw error;});
   }
   await rmdir(directory);
