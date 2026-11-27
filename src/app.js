@@ -745,8 +745,8 @@ function buildSvgChart(seriesTracks, field, unit, emptyMsg) {
 
 function renderTelemetryDock(machines) {
   const multi = machines.length > 1;
-  $('#dock-machine-group').innerHTML = (multi ? `<button class="seg-btn dock-mac-btn ${ui.dockMachine === 'all' ? 'active' : ''}" type="button" data-dock-machine="all">全部机器</button>` : '') +
-    machines.map(m => `<button class="seg-btn dock-mac-btn ${ui.dockMachine === m.key ? 'active' : ''}" type="button" data-dock-machine="${h(m.key)}">${h(m.label)}</button>`).join('');
+  $('#dock-machine-group').innerHTML = (multi ? `<button class="seg-btn dock-mac-btn ${ui.dockMachine === 'all' ? 'active' : ''}" type="button" data-dock-machine="all">全部</button>` : '') +
+    machines.map(m => `<button class="seg-btn dock-mac-btn ${ui.dockMachine === m.key ? 'active' : ''}" type="button" data-dock-machine="${h(m.key)}" title="${h(m.label)}">${h(multi && machines.length >= 3 ? m.shortLabel : m.label)}</button>`).join('');
 
   const minutes = ui.dockRange === 'all' ? null : Number(ui.dockRange);
 
