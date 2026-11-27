@@ -265,9 +265,11 @@ def project(raw, price_table=None):
 def main():
     parser = collector_parser(__doc__)
     parser.add_argument("--flowline-prices", type=Path)
+    parser.add_argument("--port", type=int, default=18765)
     args = parser.parse_args()
     return run_collector(parser, args, lambda previous: observe(
-        lambda: project(fetch_snapshot(8765, "/api/dashboard", timeout=65),
+        lambda: project(fetch_snapshot(args.port, "/api/dashboard", timeout=65,
+                                       headers={"Host": "127.0.0.1:8765"}),
                         read_flowline_prices(args.flowline_prices)),
         previous, SCHEMA, STALE_SECONDS,
     ))

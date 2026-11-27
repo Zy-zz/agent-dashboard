@@ -535,10 +535,13 @@ def project(snapshot, workflow):
     }
 
 
-def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4):
+def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4, headers=None):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        connection.request("GET", path, headers={"Accept": "application/json"})
+        req_headers = {"Accept": "application/json"}
+        if headers:
+            req_headers.update(headers)
+        connection.request("GET", path, headers=req_headers)
         response = connection.getresponse()
         if response.status != 200:
             raise InvalidSnapshot("source_http")

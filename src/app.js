@@ -88,7 +88,7 @@ function buildLiveMachines() {
   const list = [];
   const specs = [
     {key: 'vasp', label: 'VASP', obs: obs.vasp, snapshot: fleet.snapshot, link: null},
-    ...(altiumEnabled ? [{key: 'altium', label: 'Altium', obs: obs.altium, snapshot: fleet.altium, link: 'http://127.0.0.1:8765/'}] : []),
+    ...(altiumEnabled ? [{key: 'altium', label: 'Altium', obs: obs.altium, snapshot: fleet.altium, link: null}] : []),
     ...(enviEnabled ? [{key: 'envi', label: 'ENVI', obs: obs.envi, snapshot: fleet.envi, link: null}] : []),
   ];
 
