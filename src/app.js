@@ -15,13 +15,15 @@ const h = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;'
 const fmtUsd = v => Number.isFinite(v) ? '$' + v.toFixed(2) : '未知';
 const fmtUsdExact = v => Number.isFinite(v) ? '$' + (v > 0 && v < 1e-6 ? v.toExponential(2) : v.toFixed(6)) : '未知';
 const fmtTok = v => !Number.isFinite(v) ? '未知' : v >= 1e6 ? (v/1e6).toFixed(2)+'M' : v >= 1e3 ? (v/1e3).toFixed(1)+'k' : String(v);
+const shortTimeFmt = new Intl.DateTimeFormat('zh-CN', {hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const shortDateTimeFmt = new Intl.DateTimeFormat('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const shortTime = iso => {
-  if (!iso || !Number.isFinite(Date.parse(iso))) return '—';
-  return new Intl.DateTimeFormat('zh-CN', {hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso));
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? shortTimeFmt.format(ms) : '—';
 };
 const shortDateTime = iso => {
-  if (!iso || !Number.isFinite(Date.parse(iso))) return '未知';
-  return new Intl.DateTimeFormat('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(iso));
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? shortDateTimeFmt.format(ms) : '未知';
 };
 const quotaTone = q => !q || !Number.isFinite(q.remaining_percent) ? '' : q.remaining_percent < 15 ? 'danger' : q.remaining_percent < 40 ? 'warn' : 'ok';
 const quotaPctText = q => !q || !Number.isFinite(q.remaining_percent) ? '—' : (Number.isInteger(q.remaining_percent) ? q.remaining_percent.toFixed(0) : q.remaining_percent.toFixed(1)) + '%';
@@ -60,6 +62,8 @@ const ui = {
   selectedId: null,
   openQuotaKey: null,
   groupFilter: {},
+  groupBarScroll: {},
+  railScroll: {},
   expandedTasks: new Set(),
   inspectorTab: 'tasks',
   inspectorOpen: true,
@@ -86,7 +90,11 @@ let obs = {
   envi: enviEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
 };
 let fleet = liveMode ? runtimeFleet(null, workflowDef) : fleetScenario();
+let cachedMachines = null;
+function invalidateMachines() { cachedMachines = null; }
 let lastKeys = {vasp: null, altium: null, envi: null};
+let lastSnaps = {vasp: null, altium: null, envi: null};
+let lastStatusSig = {vasp: '', altium: '', envi: ''};
 let pollTimer = null;
 
 function showToast(msg) {
@@ -444,7 +452,7 @@ function buildDemoMachines() {
 }
 
 function getMachines() {
-  return liveMode ? buildLiveMachines() : buildDemoMachines();
+  return cachedMachines || (cachedMachines = liveMode ? buildLiveMachines() : buildDemoMachines());
 }
 
 function ensureSelection(machines) {
@@ -528,9 +536,14 @@ function renderTopbar(machines) {
 }
 
 function renderStageRail(machines) {
+  const railEl = $('#stage-rail');
+  railEl.querySelectorAll('.stage-rail-row[data-rail-machine]').forEach(row => {
+    const tr = row.querySelector('.rail-track');
+    if (tr) ui.railScroll[row.dataset.railMachine] = tr.scrollLeft;
+  });
   const focusKey = focusedMachineKey(machines);
   const multi = machines.length > 1;
-  $('#stage-rail').innerHTML = machines.map(m => {
+  railEl.innerHTML = machines.map(m => {
     const isFocused = multi && focusKey === m.key;
     const isUnfocused = multi && focusKey !== null && focusKey !== m.key;
     const dotCls = m.alerts ? 'warn' : m.health === 'stale' ? 'stale' : '';
@@ -555,6 +568,11 @@ function renderStageRail(machines) {
       <div class="rail-track">${trackHtml}</div>
     </div>`;
   }).join('');
+  railEl.querySelectorAll('.stage-rail-row[data-rail-machine]').forEach(row => {
+    const tr = row.querySelector('.rail-track');
+    const saved = ui.railScroll[row.dataset.railMachine];
+    if (tr && saved) tr.scrollLeft = saved;
+  });
 }
 
 /* ================= TOPOLOGY LAYOUT & RENDER ================= */
@@ -668,6 +686,132 @@ function computeTopology(machines) {
   return {clusters, nodes, edges};
 }
 
+let topoCache = {adj: new Map(), nodes: [], edgeEls: []};
+let hoverTimer = null;
+
+function syncGroupBarOverflow(wrap) {
+  const bar = wrap?.querySelector('.cluster-group-bar');
+  const prev = wrap?.querySelector('.group-scroll-btn.prev');
+  const next = wrap?.querySelector('.group-scroll-btn.next');
+  if (!bar || !prev || !next) return;
+  const maxScroll = Math.max(0, bar.scrollWidth - bar.clientWidth);
+  prev.hidden = maxScroll <= 2 || bar.scrollLeft <= 2;
+  next.hidden = maxScroll <= 2 || bar.scrollLeft >= maxScroll - 2;
+}
+
+function syncAllGroupBars() {
+  const layer = $('#clusters-layer');
+  if (!layer) return;
+  layer.querySelectorAll('.cluster-group-bar-wrap').forEach(wrap => {
+    const bar = wrap.querySelector('.cluster-group-bar');
+    const key = bar?.dataset.groupBar;
+    if (bar && key && Number.isFinite(ui.groupBarScroll[key])) {
+      bar.scrollLeft = ui.groupBarScroll[key];
+    }
+    syncGroupBarOverflow(wrap);
+  });
+}
+
+function applyHoverClasses() {
+  const hoverId = ui.hoverAgentId;
+  const neighbors = hoverId ? topoCache.adj.get(hoverId) : null;
+  for (const item of topoCache.nodes) {
+    const dimmed = Boolean(hoverId && item.id !== hoverId && !(neighbors && neighbors.has(item.id)));
+    item.el.classList.toggle('dimmed', dimmed);
+  }
+  for (const item of topoCache.edgeEls) {
+    const related = !hoverId || item.from === hoverId || item.to === hoverId;
+    const dim = Boolean(hoverId && !related);
+    const hi = Boolean((hoverId && related) || item.isSel);
+    if (!item.isPulse) item.el.classList.toggle('highlighted', hi);
+    item.el.classList.toggle(item.isBadge ? 'dimmed' : 'edge-dimmed', dim);
+  }
+}
+
+function setHoverAgent(next, immediate = false) {
+  clearTimeout(hoverTimer);
+  hoverTimer = null;
+  if (!next) {
+    if (ui.hoverAgentId !== null) {
+      ui.hoverAgentId = null;
+      applyHoverClasses();
+    }
+    return;
+  }
+  if (ui.activePointer || dragOrigin || dockDrag || groupBarDrag) return;
+  if (next === ui.hoverAgentId) return;
+  if (immediate || ui.hoverAgentId !== null) {
+    ui.hoverAgentId = next;
+    applyHoverClasses();
+    return;
+  }
+  hoverTimer = setTimeout(() => {
+    hoverTimer = null;
+    if (ui.activePointer || dragOrigin || dockDrag || groupBarDrag) return;
+    if (ui.hoverAgentId !== next) {
+      ui.hoverAgentId = next;
+      applyHoverClasses();
+    }
+  }, 65);
+}
+
+function renderTopologyEdges(edges) {
+  const svg = $('#edges-svg');
+  svg.setAttribute('width', ui.bounds.width + 60);
+  svg.setAttribute('height', ui.bounds.height + 60);
+  let svgHtml = '', badgesHtml = '';
+
+  edges.forEach(e => {
+    const isSel = ui.selectedType === 'edge' && ui.selectedId === e.id;
+    const selCls = isSel ? 'selected' : '';
+    const hi = isSel ? 'highlighted' : '';
+    const attrs = `data-from="${h(e.from)}" data-to="${h(e.to)}" data-edge-id="${h(e.id)}"`;
+    if (ui.layers.dispatch) {
+      svgHtml += `<path class="edge-path edge-dispatch ${e.active ? 'active' : ''} ${hi} ${selCls}" ${attrs} d="${e.dDispatch}"/>`;
+      if (e.active) svgHtml += `<path class="edge-pulse" data-pulse="1" ${attrs} d="${e.dDispatch}"/>`;
+      svgHtml += `<path class="edge-hit" data-edge="${h(e.id)}" d="${e.dDispatch}"/>`;
+    }
+    if (ui.layers.callback) {
+      svgHtml += `<path class="edge-path edge-callback ${hi} ${selCls}" ${attrs} d="${e.dCallback}"/>`;
+      svgHtml += `<path class="edge-hit" data-edge="${h(e.id)}" d="${e.dCallback}"/>`;
+    }
+    if ((ui.layers.dispatch || ui.layers.callback) && (e.dispatches || e.callbacks)) {
+      badgesHtml += `<button class="edge-badge ${hi} ${selCls}" type="button" data-edge="${h(e.id)}" ${attrs} style="left:${e.bx}px;top:${e.by}px" title="${isSel ? '再次点击取消选中连线' : '派单 ' + e.dispatches + ' · 回调 ' + e.callbacks}">${e.dispatches} / ${e.callbacks}</button>`;
+    }
+  });
+  svg.innerHTML = svgHtml;
+  const badgesLayer = $('#edge-badges-layer');
+  badgesLayer.innerHTML = badgesHtml;
+
+  topoCache.edgeEls = [
+    ...[...svg.querySelectorAll('.edge-path, .edge-pulse')].map(el => ({
+      el,
+      from: el.dataset.from,
+      to: el.dataset.to,
+      isSel: el.classList.contains('selected'),
+      isPulse: el.dataset.pulse === '1',
+      isBadge: false,
+    })),
+    ...[...badgesLayer.querySelectorAll('.edge-badge')].map(el => ({
+      el,
+      from: el.dataset.from,
+      to: el.dataset.to,
+      isSel: el.classList.contains('selected'),
+      isPulse: false,
+      isBadge: true,
+    })),
+  ];
+  applyHoverClasses();
+}
+
+function updateQuotaRingButtons() {
+  const layer = $('#clusters-layer');
+  if (!layer) return;
+  layer.querySelectorAll('[data-quota-ring]').forEach(btn => {
+    btn.classList.toggle('open', btn.dataset.quotaRing === ui.openQuotaKey);
+  });
+}
+
 function renderTopology(machines) {
   const empty = $('#runtime-empty');
   const hasAnyRoles = machines.some(m => m.roles.length > 0);
@@ -677,6 +821,8 @@ function renderTopology(machines) {
     $('#edges-svg').innerHTML = '';
     $('#edge-badges-layer').innerHTML = '';
     $('#nodes-layer').innerHTML = '';
+    topoCache = {adj: new Map(), nodes: [], edgeEls: []};
+    ui.hoverAgentId = null;
     return;
   }
 
@@ -691,17 +837,21 @@ function renderTopology(machines) {
     const hdrTitle = isFocused
       ? `点击取消聚焦 ${m.host} · 双击放大单机视图`
       : `点击聚焦 ${m.host}（同步遥测、阶段与检查器） · 双击放大单机视图`;
-    const groupBarHtml = m.groups?.length > 1 ? `<div class="cluster-group-bar">
-      <button class="group-pill ${m.selectedGroupId === 'all' ? 'active' : ''}" type="button" data-group-filter="${h(m.key)}:all" title="显示整机全部 A2A 组的汇总任务与消耗（合计 ${fmtUsd(m.totalCost)}）">
-        <span>全部组 (${m.groups.length})</span><span class="gp-cost">${fmtUsd(m.totalCost)}</span>
-      </button>
-      ${m.groups.map(g => {
-        const isActive = g.id === m.activeGroupId || g.status === 'active';
-        const sel = m.selectedGroupId === g.id;
-        return `<button class="group-pill ${sel ? 'active' : ''} ${isActive ? 'is-live' : 'is-archived'}" type="button" data-group-filter="${h(m.key)}:${h(g.id)}" title="${h(g.name)} · 阶段 ${h(g.stages.join(','))} · ${isActive ? '当前活跃组' : '已归档组'} · 任务 ${g.tasksDone}/${g.tasksTotal} · ${fmtUsd(g.cost)}">
-          ${isActive ? '<span class="gp-dot"></span>' : ''}<span>${h(g.id)}</span><span class="gp-stage">${h(g.stages.join('/'))}</span><span class="gp-cost">${fmtUsd(g.cost)}</span>
-        </button>`;
-      }).join('')}
+    const groupBarHtml = m.groups?.length > 1 ? `<div class="cluster-group-bar-wrap" data-group-wrap="${h(m.key)}">
+      <button class="group-scroll-btn prev" type="button" data-group-scroll="${h(m.key)}:-1" aria-label="向左滚动工作组" title="向左滚动" hidden>‹</button>
+      <div class="cluster-group-bar" data-group-bar="${h(m.key)}">
+        <button class="group-pill ${m.selectedGroupId === 'all' ? 'active' : ''}" type="button" data-group-filter="${h(m.key)}:all" title="显示整机全部 A2A 组的汇总任务与消耗（合计 ${fmtUsd(m.totalCost)}）">
+          <span>全部组 (${m.groups.length})</span><span class="gp-cost">${fmtUsd(m.totalCost)}</span>
+        </button>
+        ${m.groups.map(g => {
+          const isActive = g.id === m.activeGroupId || g.status === 'active';
+          const sel = m.selectedGroupId === g.id;
+          return `<button class="group-pill ${sel ? 'active' : ''} ${isActive ? 'is-live' : 'is-archived'}" type="button" data-group-filter="${h(m.key)}:${h(g.id)}" title="${h(g.name)} · 阶段 ${h(g.stages.join(','))} · ${isActive ? '当前活跃组' : '已归档组'} · 任务 ${g.tasksDone}/${g.tasksTotal} · ${fmtUsd(g.cost)}">
+            ${isActive ? '<span class="gp-dot"></span>' : ''}<span>${h(g.id)}</span><span class="gp-stage">${h(g.stages.join('/'))}</span><span class="gp-cost">${fmtUsd(g.cost)}</span>
+          </button>`;
+        }).join('')}
+      </div>
+      <button class="group-scroll-btn next" type="button" data-group-scroll="${h(m.key)}:1" aria-label="向右滚动工作组" title="向右滚动" hidden>›</button>
     </div>` : '';
     const subGroupNote = m.selectedGroupId && m.selectedGroupId !== 'all' ? ` · 组 ${m.selectedGroupId}（整机 ${fmtUsd(m.totalCost)}）` : (m.activeGroupId ? ` · 活跃组 ${m.activeGroupId}` : '');
     return `<div class="cluster-frame ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-cluster-frame="${h(m.key)}" style="left:${cl.x}px;top:${cl.y}px;width:${cl.w}px;height:${cl.h}px">
@@ -727,44 +877,25 @@ function renderTopology(machines) {
       ${groupBarHtml}
     </div>`;
   }).join('');
+  syncAllGroupBars();
 
-  const svg = $('#edges-svg');
-  svg.setAttribute('width', ui.bounds.width + 60);
-  svg.setAttribute('height', ui.bounds.height + 60);
-  const focusedId = ui.hoverAgentId || (ui.selectedType === 'agent' ? ui.selectedId : null);
-  let svgHtml = '', badgesHtml = '';
+  const adj = new Map();
+  for (const e of edges) {
+    if (!adj.has(e.from)) adj.set(e.from, new Set());
+    if (!adj.has(e.to)) adj.set(e.to, new Set());
+    adj.get(e.from).add(e.to);
+    adj.get(e.to).add(e.from);
+  }
+  topoCache.adj = adj;
 
-  edges.forEach(e => {
-    const related = !focusedId || e.from === focusedId || e.to === focusedId;
-    const isSel = ui.selectedType === 'edge' && ui.selectedId === e.id;
-    const dim = !related && ui.hoverAgentId ? 'edge-dimmed' : '';
-    const hi = (ui.hoverAgentId && related) || isSel ? 'highlighted' : '';
-    const selCls = isSel ? 'selected' : '';
-    if (ui.layers.dispatch) {
-      svgHtml += `<path class="edge-path edge-dispatch ${e.active ? 'active' : ''} ${hi} ${selCls} ${dim}" d="${e.dDispatch}"/>`;
-      if (e.active) svgHtml += `<path class="edge-pulse ${dim}" d="${e.dDispatch}"/>`;
-      svgHtml += `<path class="edge-hit" data-edge="${h(e.id)}" d="${e.dDispatch}"/>`;
-    }
-    if (ui.layers.callback) {
-      svgHtml += `<path class="edge-path edge-callback ${hi} ${selCls} ${dim}" d="${e.dCallback}"/>`;
-      svgHtml += `<path class="edge-hit" data-edge="${h(e.id)}" d="${e.dCallback}"/>`;
-    }
-    if ((ui.layers.dispatch || ui.layers.callback) && (e.dispatches || e.callbacks)) {
-      badgesHtml += `<button class="edge-badge ${hi} ${selCls} ${dim}" type="button" data-edge="${h(e.id)}" style="left:${e.bx}px;top:${e.by}px" title="${isSel ? '再次点击取消选中连线' : '派单 ' + e.dispatches + ' · 回调 ' + e.callbacks}">${e.dispatches} / ${e.callbacks}</button>`;
-    }
-  });
-  svg.innerHTML = svgHtml;
-  $('#edge-badges-layer').innerHTML = badgesHtml;
-
-  $('#nodes-layer').innerHTML = nodes.map(n => {
+  const nodesLayer = $('#nodes-layer');
+  nodesLayer.innerHTML = nodes.map(n => {
     const r = n.role;
     const isSel = ui.selectedType === 'agent' && ui.selectedId === r.id;
-    const dimmed = ui.hoverAgentId && ui.hoverAgentId !== r.id &&
-      !edges.some(e => (e.from === ui.hoverAgentId && e.to === r.id) || (e.to === ui.hoverAgentId && e.from === r.id));
     const stageObj = n.machine.stages.find(s => s.id === r.stage);
     const warnStage = stageObj?.uiStatus === 'repair';
 
-    return `<article class="agent-node ${n.isGov ? 'is-governor' : ''} ${isSel ? 'selected' : ''} ${dimmed ? 'dimmed' : ''}"
+    return `<article class="agent-node ${n.isGov ? 'is-governor' : ''} ${isSel ? 'selected' : ''}"
       data-agent="${h(r.id)}" data-status="${h(r.state)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px">
       <div class="node-head">
         <div class="node-ident">
@@ -789,6 +920,12 @@ function renderTopology(machines) {
       </div>
     </article>`;
   }).join('');
+
+  topoCache.nodes = [...nodesLayer.querySelectorAll('.agent-node')].map(el => ({el, id: el.dataset.agent}));
+  if (ui.hoverAgentId && !topoCache.nodes.some(n => n.id === ui.hoverAgentId)) {
+    ui.hoverAgentId = null;
+  }
+  renderTopologyEdges(edges);
 }
 
 function positionQuotaPopover() {
@@ -852,7 +989,7 @@ function renderQuotaPopover(machines) {
     </div>` : `<div style="font-size:11.5px;color:var(--text-muted);padding:6px 0">暂未采集到该机器的 Codex Weekly 余额记录。</div>`}
   `;
   pop.hidden = false;
-  requestAnimationFrame(positionQuotaPopover);
+  positionQuotaPopover();
 }
 
 /* ================= STAGE DAG & TRACE WATERFALL ================= */
@@ -1024,6 +1161,9 @@ function positionFloatingDock(pos = ui.dockPos) {
   const maxY = Math.max(pad, host.clientHeight - dock.offsetHeight - pad);
   const x = Math.max(pad, Math.min(maxX, pos ? pos.x : pad));
   const y = Math.max(pad, Math.min(maxY, pos ? pos.y : maxY));
+  if (ui.dockPos && ui.dockPos.x === x && ui.dockPos.y === y && dock.style.left === `${x}px` && dock.style.top === `${y}px` && dock.style.bottom === 'auto') {
+    return;
+  }
   ui.dockPos = {x, y};
   dock.style.left = `${x}px`;
   dock.style.top = `${y}px`;
@@ -1032,24 +1172,27 @@ function positionFloatingDock(pos = ui.dockPos) {
 
 function renderTelemetryDock(machines) {
   const multi = machines.length > 1;
-  $('#dock-machine-group').innerHTML = (multi ? `<button class="seg-btn dock-mac-btn ${ui.dockMachine === 'all' ? 'active' : ''}" type="button" data-dock-machine="all">全部</button>` : '') +
-    machines.map(m => `<button class="seg-btn dock-mac-btn ${ui.dockMachine === m.key ? 'active' : ''}" type="button" data-dock-machine="${h(m.key)}" title="${h(m.label)}">${h(multi && machines.length >= 3 ? m.shortLabel : m.label)}</button>`).join('');
-  $$('[data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === ui.dockRange));
-
   const minutes = ui.dockRange === 'all' ? null : Number(ui.dockRange);
+
+  if (!ui.dockCollapsed) {
+    $('#dock-machine-group').innerHTML = (multi ? `<button class="seg-btn dock-mac-btn ${ui.dockMachine === 'all' ? 'active' : ''}" type="button" data-dock-machine="all">全部</button>` : '') +
+      machines.map(m => `<button class="seg-btn dock-mac-btn ${ui.dockMachine === m.key ? 'active' : ''}" type="button" data-dock-machine="${h(m.key)}" title="${h(m.label)}">${h(multi && machines.length >= 3 ? m.shortLabel : m.label)}</button>`).join('');
+    $$('[data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === ui.dockRange));
+  }
 
   const tpsWrap = $('#tps-chart-wrap');
   const costWrap = $('#cost-chart-wrap');
 
   if (!liveMode) {
     const m = machines.find(x => x.key === ui.dockMachine) || machines[0];
+    $('#fab-summary').textContent = `${m?.tps !== null ? m.tps.toFixed(1) + ' tok/s' : '—'} · ${fmtUsd(m?.cost)}`;
+    if (ui.dockCollapsed) return;
     const pts = (m?.demoSeries || []).map((b, i) => ({time: Date.now() - (22 - i) * 60000, at: new Date(Date.now() - (22 - i) * 60000).toISOString(), rate: b.tps, cost: b.knownCost}));
     let acc = 0;
     const cumPts = pts.map(p => ({...p, cost: (acc += p.cost)}));
     $('#dock-tps').textContent = m?.tps !== null ? m.tps.toFixed(1) : '—';
     $('#dock-cost').textContent = fmtUsd(m?.cost);
     $('#dock-cov').textContent = m?.coverage || '';
-    $('#fab-summary').textContent = `${m?.tps !== null ? m.tps.toFixed(1) + ' tok/s' : '—'} · ${fmtUsd(m?.cost)}`;
     $('#peer-filter-row').innerHTML = '';
     $('#chart-tps-peak').textContent = '示例趋势';
     $('#chart-cost-total').textContent = fmtUsd(acc);
@@ -1059,12 +1202,45 @@ function renderTelemetryDock(machines) {
   }
 
   if (ui.dockMachine === 'all' && multi) {
-    const tpsTracks = [], costTracks = [];
     const palette = ['#38bdf8', '#94a3b8', '#a78bfa'];
     const visibleMachines = machines.filter(m => !ui.hiddenChartSeries.has(m.key));
     if (ui.selectedChartSeries && !visibleMachines.some(m => m.key === ui.selectedChartSeries)) {
       ui.selectedChartSeries = null;
     }
+    if (ui.dockCollapsed) {
+      let shownTps = null, shownCost = null;
+      if (minutes === null) {
+        const selMachine = ui.selectedChartSeries ? visibleMachines.find(m => m.key === ui.selectedChartSeries) : null;
+        if (selMachine) {
+          const t = selMachine.totalTps ?? selMachine.tps;
+          const c = selMachine.totalCost ?? selMachine.cost;
+          shownTps = Number.isFinite(t) ? t : null;
+          shownCost = Number.isFinite(c) ? c : null;
+        } else {
+          shownTps = visibleMachines.map(m => m.totalTps ?? m.tps).find(Number.isFinite) ?? null;
+          const costs = visibleMachines.map(m => m.totalCost ?? m.cost).filter(Number.isFinite);
+          shownCost = costs.length ? costs.reduce((a, b) => a + b, 0) : null;
+        }
+      } else {
+        const winStatsByKey = new Map();
+        let totalCost = 0, costCount = 0;
+        for (const m of visibleMachines) {
+          const series = runtimeChartSeries(m.allCalls || m.calls, minutes, m.nowMs);
+          const ws = runtimeUsageStats(series.map(s => s.call));
+          winStatsByKey.set(m.key, ws);
+          if (Number.isFinite(ws.cost)) { totalCost += ws.cost; costCount++; }
+        }
+        const selMachine = ui.selectedChartSeries ? visibleMachines.find(m => m.key === ui.selectedChartSeries) : null;
+        const selStats = selMachine ? winStatsByKey.get(selMachine.key) : null;
+        const firstWinTps = visibleMachines.map(m => winStatsByKey.get(m.key)?.rate).find(Number.isFinite) ?? null;
+        shownTps = selStats ? (Number.isFinite(selStats.rate) ? selStats.rate : null) : firstWinTps;
+        shownCost = selStats ? (Number.isFinite(selStats.cost) ? selStats.cost : null) : (costCount ? totalCost : null);
+      }
+      $('#fab-summary').textContent = `${shownTps !== null ? shownTps.toFixed(1) + ' tok/s' : 'TPS 未知'} · ${shownCost !== null ? fmtUsd(shownCost) : '—'}`;
+      return;
+    }
+
+    const tpsTracks = [], costTracks = [];
     let totalCost = 0, costCount = 0;
     const winStatsByKey = new Map();
     machines.forEach((m, i) => {
@@ -1111,6 +1287,22 @@ function renderTelemetryDock(machines) {
 
   const m = machines.find(x => x.key === ui.dockMachine) || machines[0];
   if (!m) return;
+  if (ui.dockCollapsed) {
+    let rateText, costShort;
+    if (minutes === null && ui.dockPeer === 'all') {
+      rateText = m.tps !== null ? m.tps.toFixed(1) : '未知';
+      costShort = Number.isFinite(m.cost) ? (m.costPartial ? '部分 ' : '') + fmtUsd(m.cost) : '未知';
+    } else {
+      const series = runtimeChartSeries(m.calls, minutes, m.nowMs);
+      const scopeCalls = ui.dockPeer === 'all' || ui.dockPeer === 'agents' ? series : series.filter(s => s.call.peer === ui.dockPeer);
+      const st = runtimeUsageStats(scopeCalls.map(s => s.call));
+      const ro = runtimeUsageReadout(st, m.pricing);
+      rateText = ro.rate;
+      costShort = Number.isFinite(st.cost) ? (st.priced < st.count ? '部分 ' : '') + fmtUsd(st.cost) : '未知';
+    }
+    $('#fab-summary').textContent = `${m.shortLabel}${m.selectedGroupId && m.selectedGroupId !== 'all' ? '/' + m.selectedGroupId : ''} · ${rateText !== '未知' ? rateText + ' tok/s' : 'TPS 未知'} · ${costShort}`;
+    return;
+  }
   const series = runtimeChartSeries(m.calls, minutes, m.nowMs);
   const scopeCalls = ui.dockPeer === 'all' || ui.dockPeer === 'agents' ? series : series.filter(s => s.call.peer === ui.dockPeer);
   const st = runtimeUsageStats(scopeCalls.map(s => s.call));
@@ -1149,7 +1341,6 @@ function renderTelemetryDock(machines) {
     : (Number.isFinite(st.cost) ? `${st.priced < st.count ? '部分 ' : ''}${fmtUsdExact(st.cost)}` : '未知');
   tpsWrap.innerHTML = buildSvgChart(tpsWrap, tpsTracks, 'rate', 'tps', `${m.host} 区间响应缺少起止计时 · TPS 暂不可归因`, selTrackKey);
   costWrap.innerHTML = buildSvgChart(costWrap, costTracks, 'cost', '$', '暂无可估算费用记录', selTrackKey);
-  $$('[data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === ui.dockRange));
 }
 
 /* ================= RIGHT CONTEXTUAL INSPECTOR ================= */
@@ -1436,15 +1627,69 @@ function taskCardMarkup(t, allTasks) {
 }
 
 /* ================= CAMERA & RENDER ================= */
+const canvasArea = $('#topology-view');
+const canvasWorld = $('#canvas-world');
+const zoomValEl = $('#zoom-val');
+let lastZoomText = '';
+let transformRaf = 0;
+let renderRaf = 0;
+let cachedCanvasRect = null;
+let interactingTimer = null;
+let dragOrigin = null;
+let dockDrag = null;
+let dockDragRaf = 0;
+let groupBarDrag = null;
+let suppressGroupClickUntil = 0;
+
+function syncZoneActive() {
+  $('#stage-rail').classList.toggle('zone-active', ui.activeZone === 'rail');
+  $('#telemetry-dock').classList.toggle('zone-active', ui.activeZone === 'dock');
+  $('#inspector').classList.toggle('zone-active', ui.activeZone === 'inspector');
+}
+
+function markCanvasInteracting(transient = true) {
+  canvasArea.classList.add('canvas-interacting');
+  clearTimeout(interactingTimer);
+  interactingTimer = null;
+  if (transient) {
+    interactingTimer = setTimeout(() => {
+      interactingTimer = null;
+      cachedCanvasRect = null;
+      if (!dragOrigin) canvasArea.classList.remove('canvas-interacting');
+    }, 140);
+  }
+}
+
+function endCanvasInteracting() {
+  clearTimeout(interactingTimer);
+  interactingTimer = null;
+  cachedCanvasRect = null;
+  canvasArea.classList.remove('canvas-interacting');
+}
+
+function applyTransformNow() {
+  transformRaf = 0;
+  canvasWorld.style.transform = `translate3d(${ui.cam.x}px, ${ui.cam.y}px, 0) scale(${ui.cam.scale})`;
+  const pct = Math.round(ui.cam.scale * 100) + '%';
+  if (pct !== lastZoomText) {
+    lastZoomText = pct;
+    zoomValEl.textContent = pct;
+  }
+  if (ui.openQuotaKey) positionQuotaPopover();
+}
+
+function scheduleTransform() {
+  if (!transformRaf) transformRaf = requestAnimationFrame(applyTransformNow);
+}
+
 function applyTransform() {
-  $('#canvas-world').style.transform = `translate(${ui.cam.x}px, ${ui.cam.y}px) scale(${ui.cam.scale})`;
-  $('#zoom-val').textContent = Math.round(ui.cam.scale * 100) + '%';
-  positionQuotaPopover();
+  if (transformRaf) { cancelAnimationFrame(transformRaf); transformRaf = 0; }
+  applyTransformNow();
 }
 
 function fitCanvas() {
-  const area = $('#topology-view');
-  const rect = area.getBoundingClientRect();
+  const rect = canvasArea.getBoundingClientRect();
+  cachedCanvasRect = rect;
   if (!rect.width || !rect.height) return;
   const padX = 44, padY = 52;
   const scale = Math.max(0.35, Math.min(1.02, Math.min((rect.width - padX * 2) / ui.bounds.width, (rect.height - padY * 2) / ui.bounds.height)));
@@ -1455,6 +1700,13 @@ function fitCanvas() {
 }
 
 function renderAll(shouldFit = false) {
+  cachedCanvasRect = null;
+  const dock = $('#telemetry-dock');
+  const insp = $('#inspector');
+  const wasCollapsed = dock.classList.contains('collapsed');
+  const wasWide = dock.classList.contains('wide');
+  const wasInspCollapsed = insp.classList.contains('collapsed');
+
   const machines = getMachines();
   ensureSelection(machines);
   renderTopbar(machines);
@@ -1468,24 +1720,35 @@ function renderAll(shouldFit = false) {
   else renderTracesView(machines);
   renderQuotaPopover(machines);
 
-  renderTelemetryDock(machines);
   renderInspector(machines);
 
   $('#toggle-inspector').classList.toggle('active', ui.inspectorOpen);
   $('#toggle-telemetry').classList.toggle('active', !ui.dockCollapsed);
-  $('#telemetry-dock').classList.toggle('collapsed', ui.dockCollapsed);
-  $('#telemetry-dock').classList.toggle('wide', ui.dockWide);
+  dock.classList.toggle('collapsed', ui.dockCollapsed);
+  dock.classList.toggle('wide', ui.dockWide);
   $('#telemetry-fab').hidden = !ui.dockCollapsed;
-  $('#stage-rail').classList.toggle('zone-active', ui.activeZone === 'rail');
-  $('#telemetry-dock').classList.toggle('zone-active', ui.activeZone === 'dock');
-  $('#inspector').classList.toggle('zone-active', ui.activeZone === 'inspector');
+  syncZoneActive();
   $$('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
 
-  requestAnimationFrame(() => {
-    positionFloatingDock();
-    if (!ui.dockCollapsed) renderTelemetryDock(machines);
-    if (shouldFit && ui.view === 'topology') fitCanvas();
-  });
+  const dockNeedsLayout = !ui.dockCollapsed && (wasCollapsed || wasWide !== ui.dockWide || !ui.dockPos);
+  const inspChanged = wasInspCollapsed !== !ui.inspectorOpen;
+  if (!dockNeedsLayout) {
+    renderTelemetryDock(machines);
+  }
+
+  cancelAnimationFrame(renderRaf);
+  if (dockNeedsLayout || (shouldFit && ui.view === 'topology') || (!ui.dockCollapsed && inspChanged)) {
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      if (!ui.dockCollapsed) {
+        positionFloatingDock();
+        if (dockNeedsLayout) renderTelemetryDock(machines);
+      }
+      if (shouldFit && ui.view === 'topology') fitCanvas();
+    });
+  } else {
+    renderRaf = 0;
+  }
 }
 
 /* ================= UNIFIED CROSS-PANEL FOCUS ================= */
@@ -1585,9 +1848,10 @@ function openTechModal(kind, item, title, meta = '') {
 
 /* ================= EVENTS ================= */
 document.addEventListener('dblclick', e => {
-  if (e.target.closest('[data-quota-ring], [data-open-alert], [data-group-filter]')) return;
+  if (e.target.closest('[data-quota-ring], [data-open-alert], [data-group-filter], [data-group-scroll], .cluster-group-bar-wrap')) return;
   const hdr = e.target.closest('[data-focus-cluster]');
   if (!hdr) return;
+  setHoverAgent(null);
   const key = hdr.dataset.focusCluster;
   if (ui.scope === key) {
     clearFocus({zone: 'canvas', shouldFit: true});
@@ -1603,23 +1867,20 @@ document.addEventListener('click', e => {
   if (quotaRing) {
     const key = quotaRing.dataset.quotaRing;
     ui.openQuotaKey = ui.openQuotaKey === key ? null : key;
-    const machines = getMachines();
-    renderTopology(machines);
-    renderQuotaPopover(machines);
+    updateQuotaRingButtons();
+    renderQuotaPopover(getMachines());
     return;
   }
   if (e.target.closest('#close-quota-popover')) {
     ui.openQuotaKey = null;
-    const machines = getMachines();
-    renderTopology(machines);
-    renderQuotaPopover(machines);
+    updateQuotaRingButtons();
+    renderQuotaPopover(getMachines());
     return;
   }
   if (ui.openQuotaKey && !e.target.closest('#quota-popover')) {
     ui.openQuotaKey = null;
-    const machines = getMachines();
-    renderTopology(machines);
-    renderQuotaPopover(machines);
+    updateQuotaRingButtons();
+    renderQuotaPopover(getMachines());
   }
 
   const openAlert = e.target.closest('[data-open-alert]');
@@ -1627,6 +1888,7 @@ document.addEventListener('click', e => {
     const key = openAlert.dataset.openAlert;
     const m = getMachines().find(x => x.key === key);
     const first = m?.alertItems?.[0];
+    setHoverAgent(null);
     ui.dockMachine = key;
     ui.dockPeer = 'all';
     ui.inspectorOpen = true;
@@ -1647,6 +1909,7 @@ document.addEventListener('click', e => {
 
   const scopeBtn = e.target.closest('[data-scope]');
   if (scopeBtn) {
+    setHoverAgent(null);
     const key = scopeBtn.dataset.scope;
     if (key === 'all' || (ui.scope === key && getMachines().length > 1)) {
       clearFocus({zone: 'canvas', shouldFit: true});
@@ -1658,6 +1921,7 @@ document.addEventListener('click', e => {
 
   const enterScope = e.target.closest('[data-enter-scope]');
   if (enterScope) {
+    setHoverAgent(null);
     const key = enterScope.dataset.enterScope;
     if (ui.scope === key) clearFocus({zone: 'canvas', shouldFit: true});
     else { ui.scope = key; ui.dockMachine = key; ui.activeZone = 'canvas'; renderAll(true); }
@@ -1665,25 +1929,60 @@ document.addEventListener('click', e => {
   }
 
   const jumpDag = e.target.closest('[data-jump-dag]');
-  if (jumpDag) { ui.dockMachine = jumpDag.dataset.jumpDag; ui.view = 'dag'; ui.activeZone = 'canvas'; renderAll(); return; }
+  if (jumpDag) { setHoverAgent(null); ui.dockMachine = jumpDag.dataset.jumpDag; ui.view = 'dag'; ui.activeZone = 'canvas'; renderAll(); return; }
+
+  const groupScrollBtn = e.target.closest('[data-group-scroll]');
+  if (groupScrollBtn) {
+    const [mKey, dirStr] = String(groupScrollBtn.dataset.groupScroll || '').split(':');
+    const dir = Number(dirStr);
+    const wrap = groupScrollBtn.closest('.cluster-group-bar-wrap');
+    const bar = wrap?.querySelector('.cluster-group-bar');
+    if (bar && dir) {
+      const step = Math.max(160, Math.round(bar.clientWidth * 0.45));
+      const maxScroll = Math.max(0, bar.scrollWidth - bar.clientWidth);
+      const target = Math.max(0, Math.min(maxScroll, bar.scrollLeft + dir * step));
+      ui.groupBarScroll[mKey] = target;
+      bar.scrollTo({left: target, behavior: 'smooth'});
+      syncGroupBarOverflow(wrap);
+    }
+    return;
+  }
 
   const groupFilterBtn = e.target.closest('[data-group-filter]');
   if (groupFilterBtn) {
+    if (performance.now() < suppressGroupClickUntil) return;
     const [mKey, gId] = String(groupFilterBtn.dataset.groupFilter || '').split(':');
     if (mKey && gId) {
+      const fromInspector = Boolean(e.target.closest('#inspector'));
       ui.groupFilter[mKey] = gId;
       ui.dockMachine = mKey;
-      ui.activeZone = e.target.closest('#inspector') ? 'inspector' : 'canvas';
+      ui.activeZone = fromInspector ? 'inspector' : 'canvas';
+      setHoverAgent(null);
+      invalidateMachines();
       renderAll(false);
+      if (fromInspector) {
+        const bar = $(`#clusters-layer [data-group-bar="${CSS.escape(mKey)}"]`);
+        const wrap = bar?.closest('.cluster-group-bar-wrap');
+        const pill = bar?.querySelector(`[data-group-filter="${CSS.escape(`${mKey}:${gId}`)}"]`);
+        if (bar && pill) {
+          const left = pill.offsetLeft - 16;
+          const right = pill.offsetLeft + pill.offsetWidth + 16;
+          if (left < bar.scrollLeft) bar.scrollLeft = Math.max(0, left);
+          else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = Math.max(0, right - bar.clientWidth);
+          ui.groupBarScroll[mKey] = bar.scrollLeft;
+          syncGroupBarOverflow(wrap);
+        }
+      }
     }
     return;
   }
 
   const hdr = e.target.closest('[data-focus-cluster]');
-  if (hdr) { ui.inspectorOpen = true; focusMachine(hdr.dataset.focusCluster, {preferOverview: true, zone: 'canvas', toggle: true}); return; }
+  if (hdr) { setHoverAgent(null); ui.inspectorOpen = true; focusMachine(hdr.dataset.focusCluster, {preferOverview: true, zone: 'canvas', toggle: true}); return; }
 
   const dockMac = e.target.closest('[data-dock-machine]');
   if (dockMac) {
+    setHoverAgent(null);
     const key = dockMac.dataset.dockMachine;
     if (key === 'all') { clearFocus({zone: 'dock'}); return; }
     const syncScope = ui.scope !== 'all' && ui.scope !== key;
@@ -1693,6 +1992,7 @@ document.addEventListener('click', e => {
 
   const stageEl = e.target.closest('[data-stage]');
   if (stageEl) {
+    setHoverAgent(null);
     const stageKey = stageEl.dataset.stage;
     const zone = e.target.closest('#stage-rail') ? 'rail' : 'canvas';
     if (ui.selectedType === 'stage' && ui.selectedId === stageKey) {
@@ -1710,6 +2010,7 @@ document.addEventListener('click', e => {
 
   const railMac = e.target.closest('[data-rail-machine]');
   if (railMac) {
+    setHoverAgent(null);
     const key = railMac.dataset.railMachine;
     const syncScope = ui.scope !== 'all' && ui.scope !== key;
     ui.inspectorOpen = true;
@@ -1718,7 +2019,7 @@ document.addEventListener('click', e => {
   }
 
   const viewBtn = e.target.closest('[data-view]');
-  if (viewBtn) { ui.view = viewBtn.dataset.view; ui.activeZone = 'canvas'; renderAll(ui.view === 'topology'); return; }
+  if (viewBtn) { setHoverAgent(null); ui.view = viewBtn.dataset.view; ui.activeZone = 'canvas'; renderAll(ui.view === 'topology'); return; }
 
   const dagCl = e.target.closest('[data-dag-cluster]');
   if (dagCl) { focusMachine(dagCl.dataset.dagCluster, {syncScope: ui.scope !== 'all', zone: 'canvas'}); return; }
@@ -1728,7 +2029,7 @@ document.addEventListener('click', e => {
     const k = layerBtn.dataset.layer;
     ui.layers[k] = !ui.layers[k];
     layerBtn.classList.toggle('on', ui.layers[k]);
-    renderTopology(getMachines());
+    renderTopologyEdges(computeTopology(getMachines()).edges);
     return;
   }
 
@@ -1741,6 +2042,7 @@ document.addEventListener('click', e => {
       if (ui.selectedChartSeries === key) ui.selectedChartSeries = null;
     }
     ui.activeZone = 'dock';
+    syncZoneActive();
     renderTelemetryDock(getMachines());
     return;
   }
@@ -1750,6 +2052,7 @@ document.addEventListener('click', e => {
     const key = chartSeries.dataset.chartSeries;
     ui.selectedChartSeries = ui.selectedChartSeries === key ? null : key;
     ui.activeZone = 'dock';
+    syncZoneActive();
     renderTelemetryDock(getMachines());
     return;
   }
@@ -1758,6 +2061,7 @@ document.addEventListener('click', e => {
   if (chartBg && ui.selectedChartSeries) {
     ui.selectedChartSeries = null;
     ui.activeZone = 'dock';
+    syncZoneActive();
     renderTelemetryDock(getMachines());
     return;
   }
@@ -1766,6 +2070,7 @@ document.addEventListener('click', e => {
   if (peerBtn) {
     ui.dockPeer = peerBtn.dataset.peerFilter;
     ui.activeZone = 'dock';
+    syncZoneActive();
     const m = getMachines().find(x => x.key === ui.dockMachine);
     if (m && ui.dockPeer !== 'all' && ui.dockPeer !== 'agents') {
       const target = m.roles.find(r => r.peer === ui.dockPeer);
@@ -1776,7 +2081,7 @@ document.addEventListener('click', e => {
   }
 
   const rangeBtn = e.target.closest('[data-range]');
-  if (rangeBtn) { ui.dockRange = rangeBtn.dataset.range; ui.activeZone = 'dock'; renderTelemetryDock(getMachines()); return; }
+  if (rangeBtn) { ui.dockRange = rangeBtn.dataset.range; ui.activeZone = 'dock'; syncZoneActive(); renderTelemetryDock(getMachines()); return; }
 
   const edgeEl = e.target.closest('[data-edge]');
   if (edgeEl) {
@@ -1816,7 +2121,7 @@ document.addEventListener('click', e => {
   }
 
   const tabBtn = e.target.closest('[data-insp-tab]');
-  if (tabBtn) { ui.inspectorTab = tabBtn.dataset.inspTab; ui.activeZone = 'inspector'; renderInspector(getMachines()); return; }
+  if (tabBtn) { ui.inspectorTab = tabBtn.dataset.inspTab; ui.activeZone = 'inspector'; syncZoneActive(); renderInspector(getMachines()); return; }
 
   const copyId = e.target.closest('[data-copy-id]');
   if (copyId) {
@@ -1853,14 +2158,13 @@ document.addEventListener('click', e => {
   const toggleTask = e.target.closest('[data-toggle-task]');
   if (toggleTask) {
     const key = toggleTask.dataset.toggleTask;
-    if (ui.expandedTasks.has(key)) ui.expandedTasks.delete(key);
-    else ui.expandedTasks.add(key);
-    const scroller = $('#inspector .insp-scroll');
-    const scrollTop = scroller ? scroller.scrollTop : 0;
+    const expanded = !ui.expandedTasks.has(key);
+    if (expanded) ui.expandedTasks.add(key);
+    else ui.expandedTasks.delete(key);
+    toggleTask.classList.toggle('expanded', expanded);
+    toggleTask.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     ui.activeZone = 'inspector';
-    renderInspector(getMachines());
-    const nextScroller = $('#inspector .insp-scroll');
-    if (nextScroller) nextScroller.scrollTop = scrollTop;
+    syncZoneActive();
     return;
   }
 
@@ -1868,6 +2172,7 @@ document.addEventListener('click', e => {
   if (cmdItem) {
     const {cmdType, cmdId} = cmdItem.dataset;
     closeCmd();
+    setHoverAgent(null);
     ui.inspectorOpen = true;
     if (cmdType === 'cluster') focusMachine(cmdId, {preferOverview: true, zone: 'canvas'});
     else if (cmdType === 'stage') { ui.selectedType = 'stage'; ui.selectedId = cmdId; ui.dockMachine = cmdId.split(':')[0]; renderAll(); }
@@ -1878,20 +2183,22 @@ document.addEventListener('click', e => {
     return;
   }
 
-  if (e.target.closest('#close-insp') || e.target.closest('#toggle-inspector')) { ui.inspectorOpen = !ui.inspectorOpen; renderAll(ui.view === 'topology'); return; }
+  if (e.target.closest('#close-insp') || e.target.closest('#toggle-inspector')) { setHoverAgent(null); ui.inspectorOpen = !ui.inspectorOpen; renderAll(ui.view === 'topology'); return; }
   if (e.target.closest('#toggle-dock') || e.target.closest('#toggle-telemetry') || e.target.closest('#telemetry-fab')) {
+    setHoverAgent(null);
     ui.dockCollapsed = !ui.dockCollapsed;
     if (!ui.dockCollapsed) ui.activeZone = 'dock';
     renderAll(false);
     return;
   }
   if (e.target.closest('#dock-size-toggle')) {
+    setHoverAgent(null);
     ui.dockWide = !ui.dockWide;
     ui.activeZone = 'dock';
     renderAll(false);
     return;
   }
-  if (e.target.closest('#open-cmd')) { openCmd(); return; }
+  if (e.target.closest('#open-cmd')) { setHoverAgent(null); openCmd(); return; }
   if (e.target.closest('#close-tech') || e.target === $('#tech-modal')) { $('#tech-modal').hidden = true; return; }
   if (e.target === $('#cmd-modal')) { closeCmd(); return; }
   if (e.target.closest('#copy-tech')) {
@@ -1904,50 +2211,146 @@ document.addEventListener('click', e => {
   if (e.target.closest('#zoom-fit')) { fitCanvas(); return; }
 });
 
-/* Hover Focus Isolation */
-$('#nodes-layer').addEventListener('mouseover', e => {
-  const card = e.target.closest('[data-agent]');
-  const next = card ? card.dataset.agent : null;
-  if (next !== ui.hoverAgentId) { ui.hoverAgentId = next; renderTopology(getMachines()); }
-});
-$('#nodes-layer').addEventListener('mouseout', e => {
-  if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest('[data-agent]')) {
-    if (ui.hoverAgentId !== null) { ui.hoverAgentId = null; renderTopology(getMachines()); }
-  }
+/* Group Bar Horizontal Scroll Sync & Drag */
+const clustersLayer = $('#clusters-layer');
+clustersLayer.addEventListener('scroll', e => {
+  const bar = e.target;
+  if (!bar.classList?.contains('cluster-group-bar')) return;
+  const key = bar.dataset.groupBar;
+  if (key) ui.groupBarScroll[key] = bar.scrollLeft;
+  syncGroupBarOverflow(bar.closest('.cluster-group-bar-wrap'));
+}, true);
+
+clustersLayer.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || e.isPrimary === false) return;
+  if (e.target.closest('.group-scroll-btn')) return;
+  const bar = e.target.closest('.cluster-group-bar');
+  if (!bar || bar.scrollWidth <= bar.clientWidth + 1) return;
+  setHoverAgent(null);
+  groupBarDrag = {
+    id: e.pointerId,
+    bar,
+    wrap: bar.closest('.cluster-group-bar-wrap'),
+    key: bar.dataset.groupBar,
+    startX: e.clientX,
+    origLeft: bar.scrollLeft,
+    moved: false,
+  };
 });
 
+/* Hover Focus Isolation (Class-only, Zero DOM Rebuild) */
+canvasArea.addEventListener('pointerover', e => {
+  const card = e.target.closest?.('[data-agent]');
+  setHoverAgent(card ? card.dataset.agent : null);
+});
+canvasArea.addEventListener('pointerleave', () => setHoverAgent(null));
+$('#telemetry-dock').addEventListener('pointerenter', () => setHoverAgent(null));
+$('#telemetry-fab').addEventListener('pointerenter', () => setHoverAgent(null));
+document.addEventListener('visibilitychange', () => { if (document.hidden) setHoverAgent(null); });
+
 /* Canvas Pan & Pinch/Wheel Zoom */
-let dragOrigin = null;
-const canvasArea = $('#topology-view');
-canvasArea.addEventListener('pointerdown', e => {
-  if (e.target.closest('.agent-node, .edge-badge, .cluster-header, .cluster-group-bar, .quota-ring-btn, .quota-popover, .hud-top-left, .hud-bottom-right')) return;
-  ui.activePointer = true;
-  dragOrigin = {x: e.clientX - ui.cam.x, y: e.clientY - ui.cam.y};
-});
-window.addEventListener('pointermove', e => {
-  if (!dragOrigin) return;
-  ui.cam.x = e.clientX - dragOrigin.x;
-  ui.cam.y = e.clientY - dragOrigin.y;
-  applyTransform();
-});
-window.addEventListener('pointerup', () => {
+function finishCanvasDrag() {
   if (!dragOrigin) return;
   dragOrigin = null;
   ui.activePointer = false;
+  canvasArea.classList.remove('dragging');
+  endCanvasInteracting();
   if (ui.deferredRefresh) { ui.deferredRefresh = false; applyRuntime(); }
-});
-canvasArea.addEventListener('wheel', e => {
-  e.preventDefault();
-  const rect = canvasArea.getBoundingClientRect();
-  if (e.ctrlKey || Math.abs(e.deltaY) >= 40 && e.deltaX === 0) {
-    const next = wheelCamera(ui.cam, {deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: true},
-      {x: e.clientX - rect.left, y: e.clientY - rect.top, width: rect.width, height: rect.height});
-    ui.cam = next;
-  } else {
-    ui.cam = wheelCamera(ui.cam, {deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: false},
-      {x: e.clientX - rect.left, y: e.clientY - rect.top, width: rect.width, height: rect.height});
+}
+
+function finishGroupBarDrag() {
+  if (!groupBarDrag) return;
+  const {bar, moved} = groupBarDrag;
+  groupBarDrag = null;
+  bar.classList.remove('dragging');
+  if (moved) {
+    suppressGroupClickUntil = performance.now() + 80;
+    ui.activePointer = false;
+    if (ui.deferredRefresh) { ui.deferredRefresh = false; applyRuntime(); }
   }
-  applyTransform();
+}
+
+canvasArea.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || e.isPrimary === false) return;
+  if (e.target.closest('.agent-node, .edge-badge, .edge-hit, .cluster-header, .cluster-group-bar, .cluster-group-bar-wrap, .group-scroll-btn, .quota-ring-btn, .quota-popover, .hud-top-left, .hud-bottom-right')) return;
+  setHoverAgent(null);
+  ui.activePointer = true;
+  dragOrigin = {id: e.pointerId, x: e.clientX - ui.cam.x, y: e.clientY - ui.cam.y, startX: e.clientX, startY: e.clientY, moved: false};
+});
+
+window.addEventListener('pointermove', e => {
+  if (groupBarDrag && e.pointerId === groupBarDrag.id) {
+    const dx = e.clientX - groupBarDrag.startX;
+    if (!groupBarDrag.moved && Math.abs(dx) > 4) {
+      groupBarDrag.moved = true;
+      ui.activePointer = true;
+      groupBarDrag.bar.classList.add('dragging');
+    }
+    if (groupBarDrag.moved) {
+      const scale = Math.max(0.4, ui.cam.scale);
+      const nextLeft = Math.max(0, Math.min(groupBarDrag.bar.scrollWidth - groupBarDrag.bar.clientWidth, groupBarDrag.origLeft - dx / scale));
+      groupBarDrag.bar.scrollLeft = nextLeft;
+      if (groupBarDrag.key) ui.groupBarScroll[groupBarDrag.key] = nextLeft;
+      syncGroupBarOverflow(groupBarDrag.wrap);
+    }
+    return;
+  }
+  if (!dragOrigin || e.pointerId !== dragOrigin.id) return;
+  if (!dragOrigin.moved && Math.hypot(e.clientX - dragOrigin.startX, e.clientY - dragOrigin.startY) > 3) {
+    dragOrigin.moved = true;
+    canvasArea.classList.add('dragging');
+    markCanvasInteracting(false);
+  }
+  if (dragOrigin.moved) {
+    ui.cam.x = e.clientX - dragOrigin.x;
+    ui.cam.y = e.clientY - dragOrigin.y;
+    scheduleTransform();
+  }
+});
+
+window.addEventListener('pointerup', e => {
+  if (groupBarDrag && e.pointerId === groupBarDrag.id) finishGroupBarDrag();
+  if (dragOrigin && e.pointerId === dragOrigin.id) finishCanvasDrag();
+});
+window.addEventListener('pointercancel', e => {
+  if (groupBarDrag && e.pointerId === groupBarDrag.id) finishGroupBarDrag();
+  if (dragOrigin && e.pointerId === dragOrigin.id) finishCanvasDrag();
+});
+
+canvasArea.addEventListener('wheel', e => {
+  const groupWrap = e.target.closest('.cluster-group-bar-wrap');
+  if (groupWrap && !e.ctrlKey && !e.metaKey) {
+    const bar = groupWrap.querySelector('.cluster-group-bar');
+    if (bar && bar.scrollWidth > bar.clientWidth + 1) {
+      const scale = Math.max(0.4, ui.cam.scale);
+      const dx = e.deltaX * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? bar.clientWidth : 1);
+      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? bar.clientHeight : 1);
+      const primary = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+      if (primary) {
+        const nextLeft = Math.max(0, Math.min(bar.scrollWidth - bar.clientWidth, bar.scrollLeft + primary / scale));
+        bar.scrollLeft = nextLeft;
+        if (bar.dataset.groupBar) ui.groupBarScroll[bar.dataset.groupBar] = nextLeft;
+        syncGroupBarOverflow(groupWrap);
+      }
+      e.preventDefault();
+      return;
+    }
+  }
+  if (e.target.closest('#quota-popover') && !e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  setHoverAgent(null);
+  markCanvasInteracting(true);
+  const rect = cachedCanvasRect || (cachedCanvasRect = canvasArea.getBoundingClientRect());
+  ui.cam = wheelCamera(
+    ui.cam,
+    {deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey || e.metaKey},
+    {x: e.clientX - rect.left, y: e.clientY - rect.top, width: rect.width, height: rect.height},
+  );
+  scheduleTransform();
+}, {passive: false});
+
+document.addEventListener('wheel', e => {
+  if (e.ctrlKey && e.cancelable && !e.defaultPrevented) e.preventDefault();
 }, {passive: false});
 
 /* Keyboard Shortcuts */
@@ -1957,68 +2360,176 @@ window.addEventListener('keydown', e => {
   else if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); openCmd(); }
   else if (e.key === 'Escape') {
     if (!$('#cmd-modal').hidden || !$('#tech-modal').hidden) { closeCmd(); $('#tech-modal').hidden = true; }
-    else if (ui.openQuotaKey) { ui.openQuotaKey = null; const ms = getMachines(); renderTopology(ms); renderQuotaPopover(ms); }
+    else if (ui.openQuotaKey) { ui.openQuotaKey = null; updateQuotaRingButtons(); renderQuotaPopover(getMachines()); }
     else if (ui.selectedChartSeries) { ui.selectedChartSeries = null; renderTelemetryDock(getMachines()); }
     else if (ui.selectedId || focusedMachineKey(getMachines())) { clearFocus({zone: 'canvas'}); }
   }
   else if (e.key.toLowerCase() === 'f' && document.activeElement.tagName !== 'INPUT') fitCanvas();
 });
+
 /* Floating Telemetry Window Drag */
 try {
   const saved = JSON.parse(localStorage.getItem('agent-workbench-dock-pos') || 'null');
   if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) ui.dockPos = saved;
 } catch {}
-let dockDrag = null;
 const dockHandle = $('#dock-drag-handle');
 dockHandle.addEventListener('pointerdown', e => {
   if (e.button !== 0 || e.target.closest('button')) return;
   const dock = $('#telemetry-dock');
+  const host = dock?.parentElement;
+  if (!dock || !host) return;
+  setHoverAgent(null);
   positionFloatingDock();
-  dockDrag = {id: e.pointerId, startX: e.clientX, startY: e.clientY, origX: ui.dockPos.x, origY: ui.dockPos.y};
+  const pad = 14;
+  const maxX = Math.max(pad, host.clientWidth - dock.offsetWidth - pad);
+  const maxY = Math.max(pad, host.clientHeight - dock.offsetHeight - pad);
+  ui.activePointer = true;
+  dockDrag = {
+    id: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    origX: ui.dockPos.x,
+    origY: ui.dockPos.y,
+    curX: ui.dockPos.x,
+    curY: ui.dockPos.y,
+    pad,
+    maxX,
+    maxY,
+  };
   dockHandle.setPointerCapture(e.pointerId);
   dock.classList.add('dragging');
   ui.activeZone = 'dock';
+  syncZoneActive();
   e.preventDefault();
 });
 dockHandle.addEventListener('pointermove', e => {
   if (!dockDrag || dockDrag.id !== e.pointerId) return;
-  positionFloatingDock({x: dockDrag.origX + (e.clientX - dockDrag.startX), y: dockDrag.origY + (e.clientY - dockDrag.startY)});
+  const dx = e.clientX - dockDrag.startX;
+  const dy = e.clientY - dockDrag.startY;
+  dockDrag.curX = Math.max(dockDrag.pad, Math.min(dockDrag.maxX, dockDrag.origX + dx));
+  dockDrag.curY = Math.max(dockDrag.pad, Math.min(dockDrag.maxY, dockDrag.origY + dy));
+  if (!dockDragRaf) {
+    dockDragRaf = requestAnimationFrame(() => {
+      dockDragRaf = 0;
+      if (!dockDrag) return;
+      $('#telemetry-dock').style.transform = `translate3d(${dockDrag.curX - dockDrag.origX}px, ${dockDrag.curY - dockDrag.origY}px, 0)`;
+    });
+  }
 });
 const endDockDrag = () => {
   if (!dockDrag) return;
-  $('#telemetry-dock').classList.remove('dragging');
+  cancelAnimationFrame(dockDragRaf);
+  dockDragRaf = 0;
+  const {curX, curY} = dockDrag;
   dockDrag = null;
+  const dock = $('#telemetry-dock');
+  dock.style.transform = '';
+  dock.classList.remove('dragging');
+  ui.activePointer = false;
+  positionFloatingDock({x: curX, y: curY});
   try { localStorage.setItem('agent-workbench-dock-pos', JSON.stringify(ui.dockPos)); } catch {}
+  if (ui.deferredRefresh) { ui.deferredRefresh = false; applyRuntime(); }
 };
 dockHandle.addEventListener('pointerup', endDockDrag);
 dockHandle.addEventListener('pointercancel', endDockDrag);
 
-window.addEventListener('resize', () => {
-  positionFloatingDock();
-  positionQuotaPopover();
-  if (!ui.dockCollapsed) renderTelemetryDock(getMachines());
-  if (ui.view === 'topology') fitCanvas();
+window.addEventListener('blur', () => {
+  setHoverAgent(null);
+  finishCanvasDrag();
+  finishGroupBarDrag();
+  endDockDrag();
 });
+
+let resizeRaf = 0;
+window.addEventListener('resize', () => {
+  cachedCanvasRect = null;
+  if (resizeRaf) return;
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = 0;
+    positionFloatingDock();
+    positionQuotaPopover();
+    if (!ui.dockCollapsed) renderTelemetryDock(getMachines());
+    if (ui.view === 'topology') fitCanvas();
+    else syncAllGroupBars();
+  });
+});
+
+if (document.fonts?.ready) {
+  document.fonts.ready.then(() => syncAllGroupBars()).catch(() => {});
+}
 
 /* ================= LIVE POLLING ================= */
 let initialFitDone = false;
+let hasAppliedOnce = false;
+
+function snapshotChanged(key, snap) {
+  if (snap === lastSnaps[key]) return false;
+  const nextKey = snap ? JSON.stringify({...snap, at: null}) : null;
+  const changed = nextKey !== lastKeys[key];
+  lastKeys[key] = nextKey;
+  lastSnaps[key] = snap;
+  return changed;
+}
+
 function applyRuntime() {
   if (ui.activePointer) { ui.deferredRefresh = true; return; }
-  const nextKeys = {
-    vasp: obs.vasp?.snapshot ? JSON.stringify({...obs.vasp.snapshot, at: null}) : null,
-    altium: obs.altium?.snapshot ? JSON.stringify({...obs.altium.snapshot, at: null}) : null,
-    envi: obs.envi?.snapshot ? JSON.stringify({...obs.envi.snapshot, at: null}) : null,
-  };
-  const changed = nextKeys.vasp !== lastKeys.vasp || nextKeys.altium !== lastKeys.altium || nextKeys.envi !== lastKeys.envi;
-  fleet = runtimeFleet(obs.vasp?.snapshot, workflowDef, obs.altium?.snapshot, obs.envi?.snapshot);
-  lastKeys = nextKeys;
+  const vSnap = obs.vasp?.snapshot || null;
+  const aSnap = obs.altium?.snapshot || null;
+  const eSnap = obs.envi?.snapshot || null;
+  const vSig = `${obs.vasp?.status || ''}:${obs.vasp?.error || ''}`;
+  const aSig = `${obs.altium?.status || ''}:${obs.altium?.error || ''}`;
+  const eSig = `${obs.envi?.status || ''}:${obs.envi?.error || ''}`;
+
+  const c1 = snapshotChanged('vasp', vSnap);
+  const c2 = snapshotChanged('altium', aSnap);
+  const c3 = snapshotChanged('envi', eSnap);
+  const payloadChanged = c1 || c2 || c3;
+  const statusChanged = vSig !== lastStatusSig.vasp || aSig !== lastStatusSig.altium || eSig !== lastStatusSig.envi;
+  lastStatusSig = {vasp: vSig, altium: aSig, envi: eSig};
+
+  if (!payloadChanged && !statusChanged && hasAppliedOnce) {
+    fleet.snapshot = vSnap;
+    fleet.altium = aSnap;
+    fleet.envi = eSnap;
+    if (cachedMachines) {
+      const map = {vasp: obs.vasp, altium: obs.altium, envi: obs.envi};
+      for (const m of cachedMachines) {
+        const o = map[m.key];
+        const s = o?.snapshot;
+        if (s) {
+          m.sourceTime = shortTime(s.at);
+          m.nowMs = Date.parse(s.at) || Date.now();
+        }
+        if (o) m.collectTime = shortTime(o.checked_at);
+      }
+    }
+    const machines = getMachines();
+    const pill = $('#live-pill');
+    if (pill) {
+      pill.title = machines.map(m => `${m.name} (${m.host}): ${m.health} · 源 ${m.sourceTime} · 采 ${m.collectTime}`).join('\n');
+    }
+    const clockEl = $('#live-clock');
+    if (clockEl) clockEl.textContent = liveMode ? (machines[0]?.sourceTime || 'LIVE') : 'DEMO';
+    if (!ui.dockCollapsed && ui.dockRange !== 'all') renderTelemetryDock(machines);
+    return;
+  }
+
+  hasAppliedOnce = true;
+  fleet = runtimeFleet(vSnap, workflowDef, aSnap, eSnap);
+  invalidateMachines();
   const shouldFit = !initialFitDone && fleet.roles.length > 0;
   if (shouldFit) initialFitDone = true;
-  if (changed || shouldFit) renderAll(shouldFit);
-  else {
-    const machines = getMachines();
-    renderTopbar(machines);
-    renderTelemetryDock(machines);
+
+  const prevSel = `${ui.selectedType || ''}:${ui.selectedId || ''}:${ui.inspectorTab}`;
+  const scroller = $('#inspector .insp-scroll');
+  const prevScrollTop = scroller ? scroller.scrollTop : 0;
+
+  renderAll(shouldFit);
+
+  const nextSel = `${ui.selectedType || ''}:${ui.selectedId || ''}:${ui.inspectorTab}`;
+  if (prevScrollTop > 0 && prevSel === nextSel) {
+    const nextScroller = $('#inspector .insp-scroll');
+    if (nextScroller) nextScroller.scrollTop = prevScrollTop;
   }
 }
 

@@ -56,6 +56,14 @@ for(const requiredId of ['scope-group','stage-rail','topology-view','dag-view','
 assert.match(cssSource,/overscroll-behavior:\s*none/);
 assert.match(cssSource,/overscroll-behavior:\s*contain/);
 assert(!app.includes('g-${unit}'),'SVG gradient IDs must not embed raw currency symbols');
+assert(app.includes('applyHoverClasses')&&app.includes('setHoverAgent'),'hover isolation must update classes without rebuilding topology');
+assert(!/nodes-layer[\s\S]{0,160}renderTopology/.test(app),'hover handlers must not call renderTopology');
+assert(!app.includes('Math.abs(e.deltaY) >= 40'),'trackpad vertical pan must not be hijacked as zoom');
+assert(app.includes('.cluster-group-bar')&&app.includes('groupBarScroll'),'group bar scroll handling and persistence must be present');
+assert.match(cssSource,/\.cluster-group-bar-wrap\b/);
+assert.match(cssSource,/\.group-scroll-btn\b/);
+assert.match(cssSource,/\.group-pill\s*\{[^}]*flex-shrink:\s*0/);
+assert(!/\.telemetry-dock\.floating\s*\{[^}]*backdrop-filter/.test(cssSource),'floating telemetry dock must avoid expensive backdrop-filter over animated canvas');
 
 function luminance(hex){const c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return c[0]*.2126+c[1]*.7152+c[2]*.0722;}
 function contrast(a,b){const [lo,hi]=[luminance(a),luminance(b)].sort((a,b)=>a-b);return (hi+.05)/(lo+.05);}

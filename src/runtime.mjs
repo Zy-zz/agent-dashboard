@@ -152,8 +152,10 @@ function receiptStats(totals){
 export function runtimeUsageStats(calls){
   const totals=receiptTotals();
   const counts=Object.fromEntries(Object.keys(usageLabels).map(key=>[key,{count:0,total:null}]));
-  const ordered=uniqueRuntimeCalls(calls).sort((a,b)=>(Date.parse(a.finished_at??a.observed_at)||0)-(Date.parse(b.finished_at??b.observed_at)||0));
-  for(const call of ordered){
+  const ordered=uniqueRuntimeCalls(calls)
+    .map(call=>({call,end:Date.parse(call.finished_at??call.observed_at)||0}))
+    .sort((a,b)=>a.end-b.end);
+  for(const {call} of ordered){
     addReceipt(totals,call);
     const usage=callUsage(call);
     for(const [key,metric] of Object.entries(counts)){
@@ -444,7 +446,10 @@ function appendRuntime(data,snapshot,definition,kind){
   for(const peer of snapshot.agents){
     const id=roleId(peer.id);
     const tasks=records.filter(task=>task.owner===peer.id);
-    const calls=receipts.filter(call=>call.peer===peer.id).sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
+    const calls=receipts.filter(call=>call.peer===peer.id)
+      .map(call=>({call,start:Date.parse(call.started_at)||0}))
+      .sort((a,b)=>b.start-a.start)
+      .map(item=>item.call);
     const state=roleState(tasks);
     data.roles.push({
       id,peer:peer.id,name:peer.id,initial:peer.id==='governor'?'G':peer.id.slice(-2),
