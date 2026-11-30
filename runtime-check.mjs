@@ -68,7 +68,7 @@ assert.equal((await fetchRuntime(async()=>{throw new Error('fixture');},snapshot
     assert.equal(runtimeExecutionState(state,connection),state);
   }
 }
-assert.equal(runtimeConnection({status:'stale',error:'source_stale',snapshot}).label,'心跳超时');
+assert.equal(runtimeConnection({status:'stale',error:'source_stale',snapshot}).label,'快照超时');
 assert.equal(runtimeConnection({status:'stale',error:'collector_stale',snapshot}).label,'采集失联');
 assert.equal(runtimeConnection({status:'stale',error:'source_clock',snapshot}).label,'时间异常');
 assert.equal(runtimeConnection({status:'failed',error:'state_invalid',snapshot}).label,'状态异常');
@@ -113,8 +113,13 @@ const altium={...snapshot,machine:{id:'a2a:zy-windows-01',name:'zy-windows-01'},
   phases:[{id:'P9',name:'工作站界面',status:'repair_in_progress',depends:[]}],
   responses:[{peer:'worker-03',at,usd:0.25},{peer:'governor',at,usd:0.5},{peer:'governor',at:new Date(now+1000).toISOString()}]};
 assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now,altiumSchema).status,'live');
-assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now+40_000,altiumSchema).status,'live');
-assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now+60_001,altiumSchema).status,'stale');
+for (const age of [40_000,90_000,180_000]) {
+  assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now+age,altiumSchema).status,'live');
+}
+assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium},null,now+180_001,altiumSchema).status,'stale');
+assert.equal(runtimeObservation({...state,schema:altiumSchema,snapshot:altium,
+  checked_at:new Date(now-180_001).toISOString()},null,now,altiumSchema).error,'collector_stale');
+assert.equal((await fetchRuntime(async()=>{throw new Error('fixture');},altium,now,altiumSchema)).status,'unavailable');
 assert.equal(runtimeObservation({...state,snapshot:altium},null,now).status,'failed');
 const combined=runtimeFleet(snapshot,definition,altium);
 assert.equal(combined.machines.length,2);

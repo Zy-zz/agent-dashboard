@@ -13,7 +13,8 @@ from runtime_collector import (
 
 SCHEMA = "altium-dashboard-runtime-v1"
 HOST = "zy-windows-01"
-STALE_SECONDS = 60
+# Allow slow snapshot reconstruction and the next in-flight fetch before the file updates.
+STALE_SECONDS = 180
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 PHASE = r"P(?:[0-9]|1[0-7])"
 GROUP_ID = r"[a-z0-9][a-z0-9-]{0,39}"

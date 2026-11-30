@@ -169,9 +169,10 @@ class CollectorCheck(unittest.TestCase):
         self.assertNotIn(UNSAFE, json.dumps(snapshot))
         outage = collector.observe(Mock(side_effect=ConnectionError), snapshot, altium.SCHEMA)
         self.assertEqual((outage["status"], outage["snapshot"]), ("unavailable", snapshot))
-        older = (datetime.now(timezone.utc) - timedelta(seconds=45)).isoformat().replace("+00:00", "Z")
-        self.assertEqual(collector.observe(lambda: {**snapshot, "at": older}, None, altium.SCHEMA,
-                                           altium.STALE_SECONDS)["status"], "live")
+        for seconds, expected in [(45, "live"), (90, "live"), (179, "live"), (181, "stale")]:
+            older = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+            self.assertEqual(collector.observe(lambda: {**snapshot, "at": older}, None, altium.SCHEMA,
+                                               altium.STALE_SECONDS)["status"], expected)
 
     def test_explicit_projection(self):
         source = synthetic_snapshot()

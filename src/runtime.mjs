@@ -6,7 +6,7 @@ export const enviSchema = 'envi-dashboard-runtime-v1';
 export const tecplotSchema = 'tecplot-dashboard-runtime-v1';
 export const enviMachineId = 'a2a:crucible-win-17';
 const staleMs = 30_000;
-const healthLabels = {loading:'正在连接',live:'实时',stale:'心跳超时',unavailable:'失联',failed:'状态异常',demo:'静态示例'};
+const healthLabels = {loading:'正在连接',live:'实时',stale:'快照超时',unavailable:'失联',failed:'状态异常',demo:'静态示例'};
 const errorLabels = {
   source_unreachable:'无法连接 Windows 转发端口',
   source_http:'Windows 运行时返回 HTTP 错误',
@@ -341,7 +341,7 @@ export function runtimeObservation(state, previous = null, now = Date.now(), sch
   const observation = {status:state.status,error:state.error,checked_at:state.checked_at,snapshot:state.snapshot ?? previous};
   if (observation.status !== 'live') return observation;
   const age = now - Date.parse(observation.snapshot.at);
-  const maxAge=schema===altiumSchema?60_000:staleMs;
+  const maxAge=schema===altiumSchema?180_000:staleMs;
   if (age > maxAge) return {...observation,status:'stale',error:'source_stale'};
   if (age < -staleMs) return {...observation,status:'stale',error:'source_clock'};
   if (stamp(observation.checked_at) && now - Date.parse(observation.checked_at) > maxAge) {
