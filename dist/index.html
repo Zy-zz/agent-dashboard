@@ -3340,6 +3340,7 @@ function buildLiveMachines() {
     }));
 
     const rawGroups = Array.isArray(snap.groups) ? snap.groups : [];
+    // Legacy records still belong to the source's first group, regardless of display order.
     const defaultGroupId = rawGroups[0]?.id || null;
     const groups = rawGroups.map(g => {
       const gTasks = allMachineTasks.filter(t => (t.group_id || defaultGroupId) === g.id);
@@ -3357,9 +3358,10 @@ function buildLiveMachines() {
         calls: gCalls,
         tasks: gTasks,
       };
-    });
-    const rawFilter = ui.groupFilter[sp.key] || 'all';
-    const activeGroupFilter = rawFilter !== 'all' && groups.some(g => g.id === rawFilter) ? rawFilter : 'all';
+    }).sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
+    const defaultFilter = groups[0]?.id || 'all';
+    const rawFilter = ui.groupFilter[sp.key] || defaultFilter;
+    const activeGroupFilter = rawFilter === 'all' || groups.some(g => g.id === rawFilter) ? rawFilter : defaultFilter;
     if (activeGroupFilter !== rawFilter) ui.groupFilter[sp.key] = activeGroupFilter;
 
     const mTasks = activeGroupFilter === 'all'
