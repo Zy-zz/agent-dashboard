@@ -106,6 +106,8 @@ curl -sS http://127.0.0.1:8767/api/runtime | python3 -c 'import json,sys; d=json
 
 ## 读数和证据
 
+换号的主机应在额度采集 targets 中设置 `quota_source: "account_api"` 与该主机实际的 `codex_executable`。额度通过当前登录 profile 的 `account/rateLimits/read` 获取，不再用旧工作会话日志推断账号余额；读取失败时清除该主机的旧额度，显示未知。会话用量与 TPS 仍按原会话记录独立采集。回归检查：`python3 -m unittest codex_quota_check runtime_collector_check`。
+
 - `GET /api/runtime` 在显式指定 `--runtime-state FILE` 后启用，并只读取启动参数指定的采集文件。实时模式限定为回环地址。运行时响应禁止缓存。
 - `vasp-dashboard-runtime-v1` 包含源和采集时间、带命名空间的机器与运行、角色标识、任务摘要、验收决定以及调用回执中的模型与令牌计数。采集器核对流程定义和授权范围。P0–P7 已授权，P8–P12 为计划中。P5、P6、P7 各自等待前置阶段 P4、P5、P6 验收通过。
 - 证据区显示引用数量，任务、调用和阶段技术详情提供制品 ID、回执路径与允许的证据引用。原始派单查看权限仅用于本机看板。运行结果仍通过已登记的回执状态和证据引用呈现。

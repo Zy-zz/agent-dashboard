@@ -154,6 +154,54 @@ print(json.dumps(out, ensure_ascii=True))
 '''
 
 
+ACCOUNT_QUOTA_PROBE = r'''
+import datetime, queue, subprocess, threading, time
+
+def current_account_limits(executable):
+    process = subprocess.Popen([executable, 'app-server', '--stdio'], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               text=True, encoding='utf-8')
+    messages = queue.Queue()
+    def read():
+        for line in process.stdout:
+            try: messages.put(json.loads(line))
+            except ValueError: pass
+    threading.Thread(target=read, daemon=True).start()
+    def request(request_id, method, params):
+        process.stdin.write(json.dumps({'id': request_id, 'method': method, 'params': params})+'\n')
+        process.stdin.flush()
+        deadline = time.monotonic()+15
+        while time.monotonic() < deadline:
+            response = messages.get(timeout=max(.01, deadline-time.monotonic()))
+            if response.get('id') == request_id:
+                if 'error' in response: raise ValueError('account quota request failed')
+                return response['result']
+        raise TimeoutError(method)
+    try:
+        request(1, 'initialize', {'clientInfo': {'name': 'agent-dashboard-quota', 'version': '0.1.0'}})
+        process.stdin.write(json.dumps({'method': 'initialized'})+'\n')
+        process.stdin.flush()
+        result = request(2, 'account/rateLimits/read', {})
+        limits = (result.get('rateLimitsByLimitId') or {}).get('codex') or result.get('rateLimits')
+        return limits, datetime.datetime.now(datetime.timezone.utc).isoformat()
+    finally:
+        process.terminate()
+        try: process.wait(timeout=5)
+        except subprocess.TimeoutExpired: process.kill(); process.wait()
+
+out.pop('rate_limits', None)
+out.pop('timestamp', None)
+try:
+    limits, observed = current_account_limits(ACCOUNT_CODEX)
+    if limits:
+        out['rate_limits'] = limits
+        out['timestamp'] = observed
+except (OSError, ValueError, TimeoutError, queue.Empty):
+    pass  # No fallback to another account's rollout quota.
+print(json.dumps(out, ensure_ascii=True))
+'''
+
+
 def session_key_of(value) -> str | None:
     if not isinstance(value, str) or not value:
         return None
@@ -199,8 +247,8 @@ def extract_weekly_quota(rate_limits, observed_at=None) -> dict | None:
         entry = rate_limits.get(slot)
         if not isinstance(entry, dict):
             continue
-        used = _finite_percent(entry.get("used_percent"))
-        mins = _window_minutes(entry.get("window_minutes"))
+        used = _finite_percent(entry.get("used_percent", entry.get("usedPercent")))
+        mins = _window_minutes(entry.get("window_minutes", entry.get("windowDurationMins")))
         if used is not None and mins is not None:
             candidates.append((mins, used, entry))
     if not candidates:
@@ -215,13 +263,13 @@ def extract_weekly_quota(rate_limits, observed_at=None) -> dict | None:
         "remaining_percent": round(max(0.0, min(100.0, 100.0 - used)), 1),
         "window_minutes": mins,
     }
-    resets = _iso_utc(entry.get("resets_at"))
+    resets = _iso_utc(entry.get("resets_at", entry.get("resetsAt")))
     if resets:
         out["resets_at"] = resets
     obs = _iso_utc(observed_at)
     if obs:
         out["observed_at"] = obs
-    plan = rate_limits.get("plan_type")
+    plan = rate_limits.get("plan_type", rate_limits.get("planType"))
     if isinstance(plan, str) and PLAN_RE.fullmatch(plan.strip()):
         out["plan_type"] = plan.strip()
     return out
@@ -326,10 +374,16 @@ def probe_ssh_target(target: dict, timeout: int = 20) -> tuple[str, dict | None,
     host = str(target["host"])
     ssh_args = [str(a) for a in target["ssh_args"]]
     remote_cmd = str(target["remote_cmd"])
+    probe = REMOTE_PROBE
+    if target.get("quota_source") == "account_api":
+        executable = str(target["codex_executable"])
+        probe = "ACCOUNT_CODEX = " + repr(executable) + "\n" + REMOTE_PROBE.replace(
+            'print(json.dumps(out, ensure_ascii=True))', ACCOUNT_QUOTA_PROBE)
+        timeout = max(timeout, 45)
     try:
         proc = subprocess.run(
             ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *ssh_args, remote_cmd],
-            input=REMOTE_PROBE,
+            input=probe,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -401,6 +455,8 @@ def main() -> int:
             for host, quota, sessions in ex.map(probe_ssh_target, targets):
                 if quota:
                     hosts_cache[host] = quota
+                elif any(str(t["host"]) == host and t.get("quota_source") == "account_api" for t in targets):
+                    hosts_cache.pop(host, None)
                 if sessions:
                     sessions_cache[host] = sessions
         publish_quota_cache(args.out, hosts_cache, sessions_cache)
