@@ -1,12 +1,13 @@
 import {fleetScenario,scopeSummary,roleHasIssue,summary,metricSeries} from './model.mjs';
 import {wheelCamera} from './layout.mjs';
-import {altiumSchema,altiumWorkflowStages,enviSchema,enviWorkflowStages,callbackSummary,fetchRuntime,runtimeFleet,runtimeSchema,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeIdentity,runtimeAssignment,assignmentPreview,runtimeTechnicalMarkup,workflowStages,runtimeCallRate} from './runtime.mjs';
+import {altiumSchema,altiumWorkflowStages,enviSchema,enviWorkflowStages,tecplotSchema,callbackSummary,fetchRuntime,runtimeConnection,runtimeExecutionState,runtimeFleet,runtimeSchema,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeIdentity,runtimeAssignment,assignmentPreview,runtimeTechnicalMarkup,workflowStages,runtimeCallRate} from './runtime.mjs';
 
 (() => {
 const rootEl = document.documentElement;
 const liveMode = rootEl.dataset.runtimeMode === 'live';
 const altiumEnabled = liveMode && rootEl.dataset.altium === 'live';
 const enviEnabled = liveMode && rootEl.dataset.envi === 'live';
+const tecplotEnabled = liveMode && rootEl.dataset.tecplot === 'live';
 const workflowDef = JSON.parse(document.getElementById('workflow-definition')?.textContent || '[]');
 
 const $ = s => document.querySelector(s);
@@ -51,7 +52,7 @@ function quotaRingSvg(q, size = 34, stroke = 3.2) {
   </svg>`;
 }
 const peerColors = {governor:'#d4a359','worker-01':'#5eb1ef','worker-02':'#58c29a','worker-03':'#9b8ce8','worker-04':'#d87fa3'};
-const statusZh = s => ({running:'运行中',working:'运行中',completed:'已完成',failed:'失败',blocked:'受阻',submitted:'已提交',waiting:'等待中',idle:'空闲',queued:'待开始',canceled:'已取消'}[s] || '未知');
+const statusZh = s => ({running:'运行中',working:'运行中',completed:'已完成',failed:'失败',blocked:'受阻',submitted:'已提交',waiting:'等待中',idle:'空闲',queued:'待开始',canceled:'已取消',unconfirmed:'状态未确认'}[s] || '未知');
 const gateZh = s => ({passed:'已验收',verified:'已验证',accepted_bounded:'限定验收',failed:'验收失败',repair_in_progress:'整改中',in_progress:'推进中',active:'当前推进',awaiting_dependency:'等待前置',prerequisite_unpassed:'前置未过',unknown:'待验收',planned:'计划中'}[s] || s);
 const roleZh = b => ({coordination:'统筹调度',discovery:'原版取证','scientific-implementation':'科学计算内核','dashboard-implementation':'界面与看板','independent-review':'独立复核',implementation:'核心实现',validation:'验证测试',review:'独立审查'}[b] || b || '执行实例');
 
@@ -88,13 +89,14 @@ let obs = {
   vasp: {status: liveMode ? 'loading' : 'demo', error: null, checked_at: null, snapshot: null},
   altium: altiumEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
   envi: enviEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
+  tecplot: tecplotEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
 };
 let fleet = liveMode ? runtimeFleet(null, workflowDef) : fleetScenario();
 let cachedMachines = null;
 function invalidateMachines() { cachedMachines = null; }
-let lastKeys = {vasp: null, altium: null, envi: null};
-let lastSnaps = {vasp: null, altium: null, envi: null};
-let lastStatusSig = {vasp: '', altium: '', envi: ''};
+let lastKeys = {vasp: null, altium: null, envi: null, tecplot: null};
+let lastSnaps = {vasp: null, altium: null, envi: null, tecplot: null};
+let lastStatusSig = {vasp: '', altium: '', envi: '', tecplot: ''};
 let pollTimer = null;
 
 function showToast(msg) {
@@ -126,8 +128,11 @@ function peerSparkline(calls, nowMs) {
   return out;
 }
 
-function buildAlertItems(mKey, stages, roles, health, error) {
+function buildAlertItems(mKey, stages, roles, connection) {
   const items = [];
+  if (connection.attention) {
+    items.push({kind: 'health', id: mKey, tag: '连接', title: connection.label, detail: connection.detail});
+  }
   for (const st of stages) {
     if (st.uiStatus !== 'repair') continue;
     const activeTasks = (st.tasks || []).filter(t => t.state === 'working' || t.state === 'submitted' || t.state === 'failed' || t.state === 'blocked');
@@ -135,7 +140,7 @@ function buildAlertItems(mKey, stages, roles, health, error) {
       ? `门禁：${gateZh(st.gate.decision)}${st.gate.at ? ' (' + shortDateTime(st.gate.at) + ')' : ''}`
       : `状态：${gateZh(st.status)}`;
     const workNote = activeTasks.length
-      ? '当前任务：' + activeTasks.slice(0, 3).map(t => `${t.owner} ${t.name}`).join('；')
+      ? '任务记录：' + activeTasks.slice(0, 3).map(t => `${t.owner} ${t.name}`).join('；')
       : (st.criterion || '等待复审或整改提交');
     items.push({
       kind: 'stage',
@@ -155,15 +160,6 @@ function buildAlertItems(mKey, stages, roles, health, error) {
       detail: r.liveTask || '执行异常',
     });
   }
-  if (health === 'failed' || health === 'unavailable') {
-    items.push({
-      kind: 'health',
-      id: mKey,
-      tag: '采集',
-      title: `来源连接异常 (${health})`,
-      detail: error || '采集快照暂不可用',
-    });
-  }
   return items;
 }
 
@@ -173,22 +169,25 @@ function buildLiveMachines() {
     {key: 'vasp', label: 'VASP', obs: obs.vasp, snapshot: fleet.snapshot, link: null},
     ...(altiumEnabled ? [{key: 'altium', label: 'Altium', obs: obs.altium, snapshot: fleet.altium, link: null}] : []),
     ...(enviEnabled ? [{key: 'envi', label: 'ENVI', obs: obs.envi, snapshot: fleet.envi, link: null}] : []),
+    ...(tecplotEnabled ? [{key: 'tecplot', label: 'Tecplot', obs: obs.tecplot, snapshot: fleet.tecplot, link: null}] : []),
   ];
 
   for (const sp of specs) {
     const snap = sp.snapshot;
+    const connection = runtimeConnection(sp.obs);
     const shortHost = snap?.machine?.name?.replace(/^zy-windows-/, 'win-').replace(/^CRUCIBLE-/, '') || sp.label;
     if (!snap) {
       list.push({
         key: sp.key, label: sp.label, shortLabel: sp.label,
         name: sp.label, host: '等待连接', os: sp.obs?.status === 'loading' ? '连接中…' : '来源不可用',
         protocol: 'A2A', runId: '—', health: sp.obs?.status || 'unavailable', error: sp.obs?.error,
+        connection,
         sourceTime: '—', collectTime: shortTime(sp.obs?.checked_at), link: sp.link,
         stages: [], currentStage: '—', acceptedStages: 0, totalStages: 0,
         tasksDone: 0, tasksTotal: 0, tps: null, cost: null, costPartial: false, coverage: '0/0',
         codexWeekly: null,
-        alerts: sp.obs?.status === 'failed' || sp.obs?.status === 'unavailable' ? 1 : 0,
-        alertItems: buildAlertItems(sp.key, [], [], sp.obs?.status || 'unavailable', sp.obs?.error),
+        alerts: connection.attention ? 1 : 0,
+        alertItems: buildAlertItems(sp.key, [], [], connection),
         roles: [], calls: [], pricing: null, nowMs: Date.now(),
       });
       continue;
@@ -202,7 +201,7 @@ function buildLiveMachines() {
     const pricing = sp.key === 'altium' ? {source: 'altium_responses'} : snap.pricing;
     const rawStages = sp.key === 'altium'
       ? altiumWorkflowStages(snap, allMachineTasks)
-      : sp.key === 'envi'
+      : ['envi', 'tecplot'].includes(sp.key)
         ? enviWorkflowStages(snap, allMachineTasks)
         : workflowStages(workflowDef, snap, allMachineTasks);
 
@@ -289,8 +288,8 @@ function buildLiveMachines() {
       const verifiedCall = (roleCalls.length ? roleCalls : r.calls).find(c => c.verified_model || c.requested_model);
       const modelStr = r.altium
         ? [r.altium.model, r.altium.effort].filter(Boolean).join(' · ') || '模型未知'
-        : r.envi
-          ? [r.envi.model, r.envi.effort].filter(Boolean).join(' · ') || '模型未知'
+        : (r.tecplot || r.envi)
+          ? [(r.tecplot || r.envi).model, (r.tecplot || r.envi).effort].filter(Boolean).join(' · ') || '模型未知'
           : [verifiedCall?.verified_model || verifiedCall?.requested_model, verifiedCall?.verified_effort || verifiedCall?.requested_effort].filter(Boolean).join(' · ') || '模型未知';
       const verified = r.altium ? Boolean(r.altium.model_observed) : Boolean(verifiedCall?.verified_model);
 
@@ -298,7 +297,7 @@ function buildLiveMachines() {
         ...r,
         tasks: roleTasks,
         calls: roleCalls,
-        state: derivedState,
+        state: runtimeExecutionState(derivedState, connection),
         machineKey: sp.key,
         glyph: r.initial || (r.peer === 'governor' ? 'G' : r.peer.slice(-2)),
         color: peerColors[r.peer] || '#5eb1ef',
@@ -322,10 +321,12 @@ function buildLiveMachines() {
       };
     });
 
-    const alertItems = buildAlertItems(sp.key, stages, roles, sp.obs?.status || 'live', sp.obs?.error);
+    const alertItems = buildAlertItems(sp.key, stages, roles, connection);
     list.push({
       key: sp.key,
-      label: `${sp.label} · ${shortHost}`,
+      label: `${sp.label} · ${shortHost}${connection.historical ? ' · ' + connection.label : ''}`,
+      sourceId: clusterId,
+      connection,
       shortLabel: sp.label,
       name: cluster.name,
       host: snap.machine.name,
@@ -333,6 +334,7 @@ function buildLiveMachines() {
       protocol: cluster.runtime,
       runId: snap.run_id,
       health: sp.obs?.status || 'live',
+      stopped: sp.obs?.error === 'source_stopped',
       error: sp.obs?.error,
       sourceTime: shortTime(snap.at),
       collectTime: shortTime(sp.obs?.checked_at),
@@ -488,6 +490,35 @@ function activeFocusKey(machines) {
 }
 
 /* ================= TOPBAR & STAGE RAIL ================= */
+function connectionBadge(m) {
+  return m.connection ? `<span class="connection-badge ${h(m.connection.status)}" data-connection="${h(m.key)}" title="${h(m.connection.detail)}">${h(m.connection.label)}</span>` : '';
+}
+
+function groupActivity(m, g) {
+  const current = g.id === m.activeGroupId || g.status === 'active';
+  const active = current && !m.connection?.historical && !m.stopped;
+  return {active, label: m.stopped ? '历史' : current && m.connection?.historical ? '状态未确认' : active ? '活跃' : '已归档'};
+}
+
+function renderConnections(machines) {
+  const affected = machines.filter(m => m.connection?.attention);
+  const alerts = $('#connection-alerts');
+  alerts.hidden = affected.length === 0;
+  alerts.innerHTML = affected.map(m => `<button type="button" data-open-alert="${h(m.key)}"><strong>${h(m.shortLabel)} · ${h(m.connection.label)}</strong><span>${h(m.connection.detail)}</span></button>`).join('');
+  const pill = $('#live-pill');
+  const worst = affected.some(m => ['failed', 'unavailable'].includes(m.health)) ? 'unavailable'
+    : affected.length ? 'stale' : machines.every(m => m.stopped) ? 'paused'
+    : machines.some(m => m.health === 'loading') ? 'paused' : liveMode ? 'live' : 'demo';
+  pill.className = `live-pill ${worst}`;
+  pill.title = machines.map(m => `${m.name} (${m.host}): ${m.connection?.label || m.health} · ${m.connection?.detail || ''}`).join('\n');
+  $('#live-clock').textContent = !liveMode ? 'DEMO' : affected.length ? `${affected.length} 个来源异常`
+    : machines.every(m => m.stopped) ? '已停止' : machines.some(m => m.health === 'loading') ? '连接中'
+    : machines[0]?.sourceTime || 'LIVE';
+  for (const m of machines) {
+    $$(`[data-connection="${m.key}"]`).forEach(el => { el.title = m.connection.detail; });
+  }
+}
+
 function renderTopbar(machines) {
   const scopeGroup = $('#scope-group');
   const multi = machines.length > 1;
@@ -526,13 +557,7 @@ function renderTopbar(machines) {
     `;
   }
 
-  const pill = $('#live-pill');
-  const worst = machines.some(m => m.health === 'failed' || m.health === 'unavailable') ? 'unavailable'
-    : machines.some(m => m.health === 'stale') ? 'stale'
-    : liveMode ? 'live' : 'demo';
-  pill.className = `live-pill ${worst}`;
-  pill.title = machines.map(m => `${m.name} (${m.host}): ${m.health} · 源 ${m.sourceTime} · 采 ${m.collectTime}`).join('\n');
-  $('#live-clock').textContent = liveMode ? (machines[0]?.sourceTime || 'LIVE') : 'DEMO';
+  renderConnections(machines);
 }
 
 function renderStageRail(machines) {
@@ -560,7 +585,7 @@ function renderStageRail(machines) {
     }).join('') : `<span style="font-family:var(--font-mono);font-size:10.5px;color:var(--text-dim)">${h(m.os)}</span>`;
     const alertTip = m.alertItems?.length ? ' · 告警：' + m.alertItems.map(a => a.title).join('；') : '';
     const title = (isFocused ? `点击取消聚焦 ${m.host}` : `点击聚焦 ${m.host}`) + alertTip;
-    return `<div class="stage-rail-row ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-rail-machine="${h(m.key)}" title="${h(title)}">
+    return `<div class="stage-rail-row ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-rail-machine="${h(m.key)}" data-historical="${Boolean(m.connection?.historical)}" title="${h(title)}">
       <button class="rail-meta" type="button" data-rail-machine="${h(m.key)}" title="${h(title)}">
         <span class="rail-meta-left"><span class="rail-dot ${dotCls}"></span><span class="rail-cluster-name">${h(m.label)}</span></span>
         <span class="rail-progress">${m.acceptedStages}/${m.totalStages}</span>
@@ -844,16 +869,16 @@ function renderTopology(machines) {
           <span>全部组 (${m.groups.length})</span><span class="gp-cost">${fmtUsd(m.totalCost)}</span>
         </button>
         ${m.groups.map(g => {
-          const isActive = g.id === m.activeGroupId || g.status === 'active';
+          const {active: isActive, label: activityLabel} = groupActivity(m, g);
           const sel = m.selectedGroupId === g.id;
-          return `<button class="group-pill ${sel ? 'active' : ''} ${isActive ? 'is-live' : 'is-archived'}" type="button" data-group-filter="${h(m.key)}:${h(g.id)}" title="${h(g.name)} · 阶段 ${h(g.stages.join(','))} · ${isActive ? '当前活跃组' : '已归档组'} · 任务 ${g.tasksDone}/${g.tasksTotal} · ${fmtUsd(g.cost)}">
+          return `<button class="group-pill ${sel ? 'active' : ''} ${isActive ? 'is-live' : 'is-archived'}" type="button" data-group-filter="${h(m.key)}:${h(g.id)}" title="${h(g.name)} · 阶段 ${h(g.stages.join(','))} · ${activityLabel} · 任务 ${g.tasksDone}/${g.tasksTotal} · ${fmtUsd(g.cost)}">
             ${isActive ? '<span class="gp-dot"></span>' : ''}<span>${h(g.id)}</span><span class="gp-stage">${h(g.stages.join('/'))}</span><span class="gp-cost">${fmtUsd(g.cost)}</span>
           </button>`;
         }).join('')}
       </div>
       <button class="group-scroll-btn next" type="button" data-group-scroll="${h(m.key)}:1" aria-label="向右滚动工作组" title="向右滚动" hidden>›</button>
     </div>` : '';
-    const subGroupNote = m.selectedGroupId && m.selectedGroupId !== 'all' ? ` · 组 ${m.selectedGroupId}（整机 ${fmtUsd(m.totalCost)}）` : (m.activeGroupId ? ` · 活跃组 ${m.activeGroupId}` : '');
+    const subGroupNote = m.selectedGroupId && m.selectedGroupId !== 'all' ? ` · 组 ${m.selectedGroupId}（整机 ${fmtUsd(m.totalCost)}）` : (m.activeGroupId ? ` · ${m.connection?.historical ? '上次活跃组' : '活跃组'} ${m.activeGroupId}` : '');
     return `<div class="cluster-frame ${isFocused ? 'focused' : ''} ${isUnfocused ? 'unfocused' : ''}" data-cluster-frame="${h(m.key)}" style="left:${cl.x}px;top:${cl.y}px;width:${cl.w}px;height:${cl.h}px">
       <div class="cluster-header" data-focus-cluster="${h(m.key)}" title="${h(hdrTitle)}">
         <div class="cluster-id-block">
@@ -861,6 +886,7 @@ function renderTopology(machines) {
             <div class="cluster-top-row">
               <span class="cluster-name">${h(m.name)}</span>
               <span class="proto-badge">${h(m.protocol)}</span>
+              ${connectionBadge(m)}
               ${isFocused ? '<span class="focus-pill"><span class="fdot"></span>当前焦点</span>' : ''}
               ${m.alerts ? `<button class="alert-chip" type="button" data-open-alert="${h(m.key)}" title="${h(m.alertItems.map(a => a.title + ' — ' + a.detail).join('\n') + '\n点击查看告警详情')}">▲ ${m.alerts}</button>` : ''}
             </div>
@@ -1048,16 +1074,17 @@ function renderTracesView(machines) {
       timed.map(c => {
         const role = m.roles.find(r => r.peer === c.peer);
         const endIso = c.finished_at || c.observed_at;
-        const isLive = !c.finished_at && Boolean(c.observed_at);
+        const isLive = !m.connection?.historical && !c.finished_at && Boolean(c.observed_at);
+        const unconfirmed = m.connection?.historical && !c.finished_at;
         const startPct = ((Date.parse(c.started_at) - minT) / spanT) * 94;
         const widthPct = Math.max(2, ((Date.parse(endIso) - Date.parse(c.started_at)) / spanT) * 94);
         const durSec = ((Date.parse(endIso) - Date.parse(c.started_at)) / 1000).toFixed(1) + 's';
         const rate = runtimeCallRate(c);
-        const label = `${c.verified_model || c.requested_model || 'call'}${isLive ? ' · 实时' : ''} · ${durSec}`;
+        const label = `${c.verified_model || c.requested_model || 'call'}${isLive ? ' · 实时' : unconfirmed ? ' · 状态未确认' : ''} · ${durSec}`;
         return `<div class="trace-row ${role && ui.selectedId === role.id ? 'selected' : ''}" data-agent="${h(role?.id || '')}">
           <div style="display:flex;align-items:center;gap:8px;min-width:0">
             <span class="role-avatar" style="width:20px;height:20px;font-size:10px">${h(role?.glyph || '•')}</span>
-            <div><div class="mono" style="font-size:12px;font-weight:500">${h(c.peer)}</div><div style="font-size:10.5px;color:var(--text-muted)">${h(durSec)}${isLive ? ' 实时' : ''}</div></div>
+            <div><div class="mono" style="font-size:12px;font-weight:500">${h(c.peer)}</div><div style="font-size:10.5px;color:var(--text-muted)">${h(durSec)}${isLive ? ' 实时' : unconfirmed ? ' 状态未确认' : ''}</div></div>
           </div>
           <div class="trace-span-track">
             <div class="trace-bar" style="left:${startPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%;background:${isLive || role?.state === 'running' ? '#38bdf8' : '#64748b'}" title="${h(label)}">${widthPct >= 24 ? h(label) : ''}</div>
@@ -1264,7 +1291,7 @@ function renderTelemetryDock(machines) {
     $('#dock-cost').textContent = shownCost !== null ? fmtUsd(shownCost) : '未知';
     $('#dock-cov').textContent = selMachine
       ? `已选 ${selMachine.shortLabel} · 再点取消`
-      : `${visibleMachines.length}/${machines.length} 机对比`;
+      : `${visibleMachines.length}/${machines.length} 来源对比`;
     $('#fab-summary').textContent = `${shownTps !== null ? shownTps.toFixed(1) + ' tok/s' : 'TPS 未知'} · ${shownCost !== null ? fmtUsd(shownCost) : '—'}`;
     $('#peer-filter-row').innerHTML = machines.map((m, i) => {
       const visible = !ui.hiddenChartSeries.has(m.key);
@@ -1360,7 +1387,7 @@ function renderInspector(machines) {
       </div>
       <div class="insp-scroll">
         <div class="criterion-box" style="margin-bottom:12px">点击画布中的机器、节点、连线或阶段查看详情；再次点击当前选中项可取消选择。</div>
-        <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px">在线机器 (${machines.length})</div>
+        <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:8px">项目来源 (${machines.length})</div>
         ${machines.map(m => `<div class="task-item" style="cursor:pointer" data-focus-cluster="${h(m.key)}">
             <div class="task-item-top">
               <span class="mono" style="font-weight:600;font-size:12px">${h(m.name)}</span>
@@ -1394,7 +1421,7 @@ function renderInspector(machines) {
       </div>
       <div class="insp-model-bar">
         <span>${h(m.os)}</span>
-        <span class="verified-chip">${h(m.health)} · ${h(m.sourceTime)}</span>
+        ${connectionBadge(m)}
       </div>
       <div class="insp-kpis">
         <div class="insp-kpi-box"><div class="lbl">当前阶段</div><div class="val">${h(m.currentStage)}</div><div class="sub">${m.acceptedStages}/${m.totalStages} 验收</div></div>
@@ -1416,12 +1443,12 @@ function renderInspector(machines) {
           ${m.selectedGroupId !== 'all' ? `<button class="mini-btn" type="button" style="height:20px;padding:0 7px;font-size:10px" data-group-filter="${h(m.key)}:all">显示全部组</button>` : ''}
         </div>
         ${m.groups.map(g => {
-          const isActive = g.id === m.activeGroupId || g.status === 'active';
+          const {active: isActive, label: activityLabel} = groupActivity(m, g);
           const sel = m.selectedGroupId === g.id;
           return `<div class="task-item ${sel ? 'expanded' : ''}" style="cursor:pointer" data-group-filter="${h(m.key)}:${h(sel ? 'all' : g.id)}">
             <div class="task-item-top">
               <span style="display:flex;align-items:center;gap:6px"><span class="mono" style="font-weight:600;font-size:12px">${h(g.id)}</span><span style="color:var(--text-secondary);font-size:11px">${h(g.name)}</span></span>
-              <span class="status-label ${isActive ? 'running' : 'completed'}" style="padding:2px 7px;font-size:10px"><span class="dot"></span>${isActive ? '活跃' : '已归档'}</span>
+              <span class="status-label ${isActive ? 'running' : activityLabel === '状态未确认' ? 'unconfirmed' : 'completed'}" style="padding:2px 7px;font-size:10px"><span class="dot"></span>${activityLabel}</span>
             </div>
             <div class="task-meta-row" style="justify-content:space-between;margin-top:5px">
               <span>阶段 ${h(g.stages.join('/'))} · 任务 ${g.tasksDone}/${g.tasksTotal}</span>
@@ -1584,7 +1611,7 @@ function renderInspector(machines) {
              <div class="task-item">
                <div class="task-meta-row" style="margin-top:0;justify-content:space-between"><span>精确估算</span><span>${fmtUsdExact(r.cost)}</span></div>
                <div class="task-meta-row" style="justify-content:space-between"><span>协议与运行</span><span>${h(m.protocol)} · ${h(m.runId)}</span></div>
-               <div class="task-meta-row" style="justify-content:space-between"><span>来源状态</span><span>${h(m.health)} · ${h(m.sourceTime)}</span></div>
+               <div class="task-meta-row" style="justify-content:space-between"><span>来源状态</span>${connectionBadge(m)}</div>
              </div>`}
     </div>`;
 }
@@ -1594,7 +1621,9 @@ function taskCardMarkup(t, allTasks) {
   const preview = assign ? assignmentPreview(assign.text) : null;
   const cb = liveMode ? callbackSummary(t, allTasks) : null;
   const tid = liveMode ? runtimeIdentity('task', t, allTasks) : t.id;
-  const st = t.state === 'working' ? 'running' : t.state;
+  const machine = liveMode ? getMachines().find(m => m.sourceId === t.cluster_id) : null;
+  const displayState = runtimeExecutionState(t.state, machine?.connection);
+  const st = displayState === 'working' ? 'running' : displayState;
   const key = String(tid || t.uiIndex || t.name || '');
   const expanded = ui.expandedTasks.has(key);
   const fullPreview = preview ? (preview.text + (preview.more ? '…' : '')) : (t.description || '');
@@ -1605,11 +1634,12 @@ function taskCardMarkup(t, allTasks) {
         <span class="task-chevron" aria-hidden="true">▸</span>
         <span class="task-item-title" title="${h(t.name)}">${h(t.name)}</span>
       </div>
-      <span class="status-label ${h(st)}" style="padding:2px 7px;font-size:10.5px;flex-shrink:0"><span class="dot"></span>${h(statusZh(t.state))}</span>
+      <span class="status-label ${h(st)}" style="padding:2px 7px;font-size:10.5px;flex-shrink:0"><span class="dot"></span>${h(statusZh(displayState))}</span>
     </div>
     <div class="task-meta-row">
       ${t.group_id ? `<span class="group-tag">${h(t.group_id)}</span>` : ''}
       ${t.stage ? `<span class="task-stage-tag">${h(t.stage)}</span>` : ''}
+      ${displayState === 'unconfirmed' ? `<span>上次：${h(statusZh(t.state))}</span>` : ''}
       <span>${h(t.source_peer || t.owner || '')}</span>
       ${t.updated_at ? `<span>·</span><span>${h(shortTime(t.updated_at))}</span>` : ''}
       ${snippet ? `<span class="task-snippet-sep">·</span><span class="task-snippet">${h(snippet)}</span>` : ''}
@@ -2476,23 +2506,27 @@ function applyRuntime() {
   const vSnap = obs.vasp?.snapshot || null;
   const aSnap = obs.altium?.snapshot || null;
   const eSnap = obs.envi?.snapshot || null;
+  const tSnap = obs.tecplot?.snapshot || null;
   const vSig = `${obs.vasp?.status || ''}:${obs.vasp?.error || ''}`;
   const aSig = `${obs.altium?.status || ''}:${obs.altium?.error || ''}`;
   const eSig = `${obs.envi?.status || ''}:${obs.envi?.error || ''}`;
+  const tSig = `${obs.tecplot?.status || ''}:${obs.tecplot?.error || ''}`;
 
   const c1 = snapshotChanged('vasp', vSnap);
   const c2 = snapshotChanged('altium', aSnap);
   const c3 = snapshotChanged('envi', eSnap);
-  const payloadChanged = c1 || c2 || c3;
-  const statusChanged = vSig !== lastStatusSig.vasp || aSig !== lastStatusSig.altium || eSig !== lastStatusSig.envi;
-  lastStatusSig = {vasp: vSig, altium: aSig, envi: eSig};
+  const c4 = snapshotChanged('tecplot', tSnap);
+  const payloadChanged = c1 || c2 || c3 || c4;
+  const statusChanged = vSig !== lastStatusSig.vasp || aSig !== lastStatusSig.altium || eSig !== lastStatusSig.envi || tSig !== lastStatusSig.tecplot;
+  lastStatusSig = {vasp: vSig, altium: aSig, envi: eSig, tecplot: tSig};
 
   if (!payloadChanged && !statusChanged && hasAppliedOnce) {
     fleet.snapshot = vSnap;
     fleet.altium = aSnap;
     fleet.envi = eSnap;
+    fleet.tecplot = tSnap;
     if (cachedMachines) {
-      const map = {vasp: obs.vasp, altium: obs.altium, envi: obs.envi};
+      const map = {vasp: obs.vasp, altium: obs.altium, envi: obs.envi, tecplot: obs.tecplot};
       for (const m of cachedMachines) {
         const o = map[m.key];
         const s = o?.snapshot;
@@ -2500,22 +2534,20 @@ function applyRuntime() {
           m.sourceTime = shortTime(s.at);
           m.nowMs = Date.parse(s.at) || Date.now();
         }
-        if (o) m.collectTime = shortTime(o.checked_at);
+        if (o) {
+          m.collectTime = shortTime(o.checked_at);
+          m.connection = runtimeConnection(o);
+        }
       }
     }
     const machines = getMachines();
-    const pill = $('#live-pill');
-    if (pill) {
-      pill.title = machines.map(m => `${m.name} (${m.host}): ${m.health} · 源 ${m.sourceTime} · 采 ${m.collectTime}`).join('\n');
-    }
-    const clockEl = $('#live-clock');
-    if (clockEl) clockEl.textContent = liveMode ? (machines[0]?.sourceTime || 'LIVE') : 'DEMO';
+    renderConnections(machines);
     if (!ui.dockCollapsed && ui.dockRange !== 'all') renderTelemetryDock(machines);
     return;
   }
 
   hasAppliedOnce = true;
-  fleet = runtimeFleet(vSnap, workflowDef, aSnap, eSnap);
+  fleet = runtimeFleet(vSnap, workflowDef, aSnap, eSnap, tSnap);
   invalidateMachines();
   const shouldFit = !initialFitDone && fleet.roles.length > 0;
   if (shouldFit) initialFitDone = true;
@@ -2538,14 +2570,16 @@ async function pollRuntime() {
   const timer = setTimeout(() => controller.abort(), 4500);
   const req = path => fetch(path, {cache: 'no-store', signal: controller.signal});
   try {
-    const [v, a, en] = await Promise.all([
+    const [v, a, en, tec] = await Promise.all([
       fetchRuntime(() => req('/api/runtime'), obs.vasp.snapshot),
       altiumEnabled ? fetchRuntime(() => req('/api/runtime/altium'), obs.altium.snapshot, undefined, altiumSchema) : null,
       enviEnabled ? fetchRuntime(() => req('/api/runtime/envi'), obs.envi.snapshot, undefined, enviSchema) : null,
+      tecplotEnabled ? fetchRuntime(() => req('/api/runtime/tecplot'), obs.tecplot.snapshot, undefined, tecplotSchema) : null,
     ]);
     obs.vasp = v;
     if (altiumEnabled) obs.altium = a;
     if (enviEnabled) obs.envi = en;
+    if (tecplotEnabled) obs.tecplot = tec;
     applyRuntime();
   } finally {
     clearTimeout(timer);

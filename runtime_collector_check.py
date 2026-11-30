@@ -43,7 +43,7 @@ def synthetic_snapshot():
         "machine": {"id": "zy-windows-02", "name": UNSAFE, "os": "Windows Server 2022"},
         "run_id": "vasp-personal-initial",
         "workflow": WORKFLOW,
-        "authorized_stages": ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"],
+        "authorized_stages": [f"P{i}" for i in range(13)],
         "backend": "codex-cli",
         "protocolVersion": "0.3.0",
         "agents": [
@@ -371,10 +371,10 @@ class CollectorCheck(unittest.TestCase):
         source = synthetic_snapshot()
         self.assertEqual(collector.project(source, WORKFLOW)["at"], source["at"])
         legacy_workflow = [
-            {**stage, "authorized": False} if stage["id"] in {"P5", "P6", "P7"} else stage
+            {**stage, "authorized": False} if stage["id"] in {"P8", "P9", "P10", "P11", "P12"} else stage
             for stage in WORKFLOW
         ]
-        legacy_authorized = source["authorized_stages"][:5]
+        legacy_authorized = source["authorized_stages"][:8]
         for overrides in (
             {"workflow": legacy_workflow},
             {"authorized_stages": legacy_authorized},
@@ -512,6 +512,83 @@ class CollectorCheck(unittest.TestCase):
             with self.assertRaisesRegex(collector.InvalidSnapshot, "source_http"):
                 collector.fetch_snapshot()
         self.assertEqual(connection.close.call_count, 2)
+
+    def test_vasp_multi_group_projection(self):
+        source = synthetic_snapshot()
+        t_g1 = "2026-11-26T10:00:00Z"
+        t_g2 = "2026-11-27T05:00:00Z"
+        t_g3 = "2026-11-29T02:00:00Z"
+        explicit_task = "66666666-6666-4666-8666-666666666666"
+        legacy_g2_task = "77777777-7777-4777-8777-777777777777"
+        thread_g2 = "88888888-8888-4888-8888-888888888888"
+        thread_g3 = "99999999-9999-4999-8999-999999999999"
+        source["active_group_id"] = "group-03"
+        source["groups"] = [
+            {
+                "id": "group-01", "name": "P0-P4 初始组", "stages": ["P0", "P1", "P2", "P3", "P4"],
+                "status": "archived", "created_at": "2026-11-26T09:41:56Z", "archived_at": "2026-11-26T22:50:32Z",
+                "launched_by": "operator", "peers": ["governor", "worker-03"],
+            },
+            {
+                "id": "group-02", "name": "P5-P7 批次组", "stages": ["P5", "P6", "P7"],
+                "status": "archived", "created_at": "2026-11-26T22:53:07Z", "archived_at": "2026-11-29T01:52:56Z",
+                "launched_by": "operator", "peers": ["governor", "worker-03"],
+            },
+            {
+                "id": "group-03", "name": "P7收尾与P8-P12续作组", "stages": ["P7", "P8", "P9", "P10", "P11", "P12"],
+                "status": "active", "created_at": "2026-11-29T01:52:56Z",
+                "launched_by": "operator", "peers": ["governor", "worker-03"],
+            },
+        ]
+        source["tasks"][0]["metadata"]["created_at"] = t_g1
+        source["tasks"][0]["status"]["timestamp"] = t_g1
+        source["tasks"][1]["metadata"]["created_at"] = t_g1
+        source["tasks"][1]["status"]["timestamp"] = t_g1
+        source["tasks"].append({
+            "kind": "task", "id": legacy_g2_task, "contextId": CONTEXT,
+            "metadata": {"owner": "worker-03", "source_peer": "governor", "execution_backend": "codex-cli",
+                         "stage": "P5", "task_type": "implementation", "created_at": t_g2, "runs": []},
+            "history": [inbound(legacy_g2_task, "task", DISPATCH, stage="P5", task_type="implementation")],
+            "status": {"state": "completed", "timestamp": t_g2},
+        })
+        source["tasks"].append({
+            "kind": "task", "id": explicit_task, "contextId": CONTEXT,
+            "metadata": {"owner": "worker-03", "source_peer": "governor", "execution_backend": "codex-cli",
+                         "stage": "P7", "task_type": "implementation", "created_at": t_g3,
+                         "group_id": "group-03", "runs": []},
+            "history": [inbound(explicit_task, "task", DISPATCH, stage="P7", task_type="implementation")],
+            "status": {"state": "working", "timestamp": t_g3},
+        })
+        rec_g2 = f"{ROOT}\\worker-03\\{legacy_g2_task}\\1\\invocation.json"
+        rec_g3 = f"{ROOT}\\worker-03\\{explicit_task}\\1\\invocation.json"
+        source["invocations"] = [
+            {"path": RECEIPT, "peer": "worker-03", "task_id": TASK, "backend": "codex-cli",
+             "started_at": t_g1, "finished_at": "2026-11-26T10:01:00Z", "terminal_event": "turn.completed",
+             "exit_code": 0, "thread_id": thread_g2, "resumed_session_id": None,
+             "requested_model": "gpt-6.2-sol", "requested_effort": "max",
+             "usage": [{"input_tokens": 10, "cached_input_tokens": 2, "output_tokens": 3}]},
+            {"path": rec_g2, "peer": "worker-03", "task_id": legacy_g2_task, "backend": "codex-cli",
+             "started_at": t_g2, "finished_at": "2026-11-27T05:01:00Z", "terminal_event": "turn.completed",
+             "exit_code": 0, "thread_id": thread_g2, "resumed_session_id": thread_g2,
+             "requested_model": "gpt-6.2-sol", "requested_effort": "max",
+             "usage": [{"input_tokens": 20, "cached_input_tokens": 4, "output_tokens": 5}]},
+            {"path": rec_g3, "peer": "worker-03", "task_id": explicit_task, "backend": "codex-cli",
+             "group_id": "group-03", "started_at": t_g3, "finished_at": "2026-11-29T02:01:00Z",
+             "terminal_event": "turn.completed", "exit_code": 0, "thread_id": thread_g3, "resumed_session_id": None,
+             "requested_model": "gpt-6.2-sol", "requested_effort": "max",
+             "usage": [{"input_tokens": 15, "cached_input_tokens": 0, "output_tokens": 6}]},
+        ]
+        projected = collector.project(source, WORKFLOW)
+        self.assertEqual(projected["active_group_id"], "group-03")
+        self.assertEqual([g["id"] for g in projected["groups"]], ["group-01", "group-02", "group-03"])
+        by_task = {t["id"]: t for t in projected["tasks"]}
+        self.assertEqual(by_task[TASK]["group_id"], "group-01")
+        self.assertEqual(by_task[legacy_g2_task]["group_id"], "group-02")
+        self.assertEqual(by_task[explicit_task]["group_id"], "group-03")
+        by_call = {c["task_id"]: c for c in projected["invocations"]}
+        self.assertEqual(by_call[TASK]["group_id"], "group-01")
+        self.assertEqual(by_call[legacy_g2_task]["group_id"], "group-02")
+        self.assertEqual(by_call[explicit_task]["group_id"], "group-03")
 
     def test_atomic_publication(self):
         with patch.object(collector, "fetch_snapshot", return_value=synthetic_snapshot()):

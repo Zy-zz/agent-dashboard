@@ -12,6 +12,7 @@ const directory=await mkdtemp(join(root,'target','dashboard-http-check-'));
 const stateFile=join(directory,'runtime-state.json');
 const altiumFile=join(directory,'altium-state.json');
 const enviFile=join(directory,'envi-state.json');
+const tecplotFile=join(directory,'tecplot-state.json');
 const pending=join(directory,'.pending-state');
 
 async function withServer(args, check){
@@ -61,7 +62,7 @@ try{
     const head=await fetch(base,{method:'HEAD'});
     assert.equal(head.status,200);assert.equal(await head.text(),'');
     assert.equal(Number(head.headers.get('content-length')),(await readFile(join(root,'dist','index.html'))).length);
-    for(const path of ['missing','Cargo.toml','src/app.js','api/runtime','api/runtime/altium','api/runtime/envi'])assert.equal((await fetch(base+path)).status,404,path);
+    for(const path of ['missing','Cargo.toml','src/app.js','api/runtime','api/runtime/altium','api/runtime/envi','api/runtime/tecplot'])assert.equal((await fetch(base+path)).status,404,path);
     assert.equal((await fetch(base,{method:'POST'})).status,405);
     console.log('PASS: Rust HTTP assets, MIME types, HEAD, 404/405 and operation without an asset directory.');
   });
@@ -236,8 +237,38 @@ try{
     await assertOtherSources();
     console.log('PASS: Three-source HTTP routes remain isolated on ENVI missing, live, stale and invalid states.');
   });
+
+  await withServer(['--runtime-state',stateFile,'--envi-state',enviFile,'--tecplot-state',tecplotFile],async base=>{
+    const at=new Date().toISOString();
+    const unknown={decision:'unknown',at:null,review_task_id:null,evidence:[]};
+    const snapshot={at,source_id:'a2a:crucible-win-17:tecplot-personal',run_id:'tecplot-personal',protocol:'0.3.0',campaign_state:'active',
+      machine:{id:'a2a:crucible-win-17',name:'CRUCIBLE-WIN-17',os:'Windows'},
+      agents:[{id:'governor',role:'coordination',effort:'xhigh'}],tasks:[],invocations:[],
+      workflow:Array.from({length:5},(_,i)=>({id:`M${i}`,name:`M${i}`,phase:'Tecplot',criterion:'独立验证',authorized:i<2,depends:i?[`M${i-1}`]:[]})),
+      gates:Object.fromEntries(Array.from({length:5},(_,i)=>[`M${i}`,unknown]))};
+    const state={schema:'tecplot-dashboard-runtime-v1',status:'live',error:null,checked_at:at,snapshot};
+    const endpoint=base+'api/runtime/tecplot';
+    assert.match(await (await fetch(base)).text(),/data-envi="live" data-tecplot="live"/);
+    assert.equal((await fetch(endpoint)).status,503);
+    await writeFile(tecplotFile,JSON.stringify(state));
+    assert.deepEqual(await (await fetch(endpoint)).json(),state);
+    const old=new Date(Date.now()-31_000);
+    await utimes(tecplotFile,old,old);
+    assert.equal((await (await fetch(endpoint)).json()).error,'collector_stale');
+    await writeFile(tecplotFile,JSON.stringify({...state,snapshot:{...snapshot,run_id:'envi-personal'}}));
+    assert.equal((await (await fetch(endpoint)).json()).error,'state_invalid');
+    const historical=JSON.parse(await readFile(enviFile,'utf8'));
+    historical.status='stale';historical.error='source_stopped';
+    await writeFile(enviFile,JSON.stringify(historical));
+    const stopped=await (await fetch(base+'api/runtime/envi')).json();
+    assert.equal(stopped.error,'source_stopped');
+    assert.equal(stopped.snapshot.source_id,'a2a:crucible-win-17:envi-personal');
+    assert.equal((await fetch(endpoint,{method:'POST'})).status,405);
+    console.log('PASS: Tecplot HTTP identity, missing/live/stale/invalid states and stopped ENVI history remain independent.');
+  });
+
 }finally{
-  for(const path of [pending,stateFile,altiumFile,enviFile]){
+  for(const path of [pending,stateFile,altiumFile,enviFile,tecplotFile]){
     await unlink(path).catch(error=>{if(error.code!=='ENOENT')throw error;});
   }
   await rmdir(directory);

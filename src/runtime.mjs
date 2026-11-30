@@ -3,14 +3,16 @@ import {rectanglePort,edgeArrowMarker} from './layout.mjs';
 export const runtimeSchema = 'vasp-dashboard-runtime-v1';
 export const altiumSchema = 'altium-dashboard-runtime-v1';
 export const enviSchema = 'envi-dashboard-runtime-v1';
+export const tecplotSchema = 'tecplot-dashboard-runtime-v1';
 export const enviMachineId = 'a2a:crucible-win-17';
 const staleMs = 30_000;
-const healthLabels = {loading:'正在连接',live:'实时',stale:'数据已过期',unavailable:'来源不可用',failed:'采集失败',demo:'静态示例'};
+const healthLabels = {loading:'正在连接',live:'实时',stale:'心跳超时',unavailable:'失联',failed:'状态异常',demo:'静态示例'};
 const errorLabels = {
   source_unreachable:'无法连接 Windows 转发端口',
   source_http:'Windows 运行时返回 HTTP 错误',
   source_invalid:'Windows 快照格式不匹配',
   source_stale:'Windows 快照时间已过期',
+  source_stopped:'已停止，显示历史快照',
   source_clock:'Windows 快照时间超前',
   state_too_large:'运行时状态超过大小限制',
   state_missing:'等待采集器生成状态文件',
@@ -289,9 +291,9 @@ export function runtimeChartPlot(tracks,width,pricing){
 function validRuntimeSnapshot(snapshot, schema) {
   if (!snapshot || !stamp(snapshot.at) || typeof snapshot.run_id!=='string') return false;
   const altium=schema===altiumSchema;
-  const envi=schema===enviSchema;
+  const envi=schema===enviSchema||schema===tecplotSchema;
   const name=snapshot.machine?.name;
-  if(envi ? name!=='CRUCIBLE-WIN-17'||snapshot.run_id!=='envi-personal' :
+  if(envi ? name!=='CRUCIBLE-WIN-17'||snapshot.run_id!==(schema===tecplotSchema?'tecplot-personal':'envi-personal') :
     !hostPattern.test(name)||(altium ? name!=='zy-windows-01'||!snapshot.run_id.startsWith('altium-personal-')||!taskPattern.test(snapshot.run_id.slice('altium-personal-'.length))
       : !runPattern.test(snapshot.run_id)))return false;
   const machineId = envi?enviMachineId:`a2a:${name}`;
@@ -367,9 +369,29 @@ export async function fetchRuntime(fetcher, previous, now, schema=runtimeSchema)
   }
 }
 
+export function runtimeConnection(observation = {}) {
+  const {status = 'unavailable', error, snapshot} = observation || {};
+  const stopped = error === 'source_stopped';
+  const historical = !['live', 'demo'].includes(status);
+  const label = stopped ? '已停止' : error === 'source_clock' ? '时间异常'
+    : error === 'collector_stale' ? '采集失联' : has(healthLabels, status) ? healthLabels[status] : healthLabels.failed;
+  const lastSeen = stamp(snapshot?.at) ? localDateTime.format(new Date(snapshot.at)) : null;
+  return {
+    status: stopped ? 'stopped' : status, label, historical,
+    attention: historical && !stopped && status !== 'loading',
+    detail: [has(errorLabels, error) ? errorLabels[error] : '', lastSeen ? `最后观测 ${lastSeen}` : '尚无运行时快照',
+      historical && snapshot ? '当前执行状态未确认，显示历史记录' : ''].filter(Boolean).join(' · '),
+  };
+}
+
+export function runtimeExecutionState(state, connection) {
+  return connection?.historical && !['completed', 'failed', 'canceled', 'rejected'].includes(state)
+    ? 'unconfirmed' : state;
+}
+
 export function runtimeStatusMarkup(observation, source='') {
   const {snapshot,checked_at,status,error} = observation;
-  const label = has(healthLabels, status) ? healthLabels[status] : healthLabels.failed;
+  const {label} = runtimeConnection(observation);
   const errorLabel = has(errorLabels, error) ? errorLabels[error] : '';
   const sourceTime = status === 'live' ? '源时间' : '最近快照';
   return `<strong class="source-health ${esc(status)}">${label}</strong>${errorLabel ? `<span>${errorLabel}</span>` : ''}` +
@@ -414,9 +436,9 @@ function roleState(tasks){
   return {state:current?(has(states,current.state)?states[current.state]:'unknown'):'idle',task:current?.name??'暂无任务'};
 }
 
-export function runtimeFleet(snapshot, definition=[], altium=null, envi=null){
+export function runtimeFleet(snapshot, definition=[], altium=null, envi=null, tecplot=null){
   const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??envi?.run_id??(altium?'Altium':'VASP')},
-    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,envi,workflow:definition,
+    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,envi,tecplot,workflow:definition,
     altiumCalls:(altium?.responses??[]).map((response,index)=>({
       altium_response:true,peer:response.peer,reference:`${response.peer}:${response.at}:${index}`,
       started_at:response.start,finished_at:response.at,estimated_usd:response.usd,
@@ -427,15 +449,16 @@ export function runtimeFleet(snapshot, definition=[], altium=null, envi=null){
   if(snapshot)appendRuntime(data,snapshot,definition,'vasp');
   if(altium)appendRuntime(data,altium,altium.phases??[],'altium');
   if(envi)appendRuntime(data,envi,envi.workflow,'envi');
+  if(tecplot)appendRuntime(data,tecplot,tecplot.workflow,'tecplot');
   return data;
 }
 
 function appendRuntime(data,snapshot,definition,kind){
   const machine={...snapshot.machine,status:'online',os:snapshot.machine.os??'系统未知'};
   const source=snapshot.source_id;
-  const cluster={id:source,machine_id:machine.id,name:{vasp:'VASP 个人复刻',altium:'Altium Personal',envi:'ENVI 个人复刻'}[kind],runtime:kind==='altium'?'A2A':`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
+  const cluster={id:source,machine_id:machine.id,name:{vasp:'VASP 个人复刻',altium:'Altium Personal',envi:'ENVI 个人复刻',tecplot:'Tecplot 个人复刻'}[kind],runtime:kind==='altium'?'A2A':`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
   const roleId=peer=>`${source}:role:${peer}`;
-  data.machines.push(machine);
+  if(!data.machines.some(item=>item.id===machine.id))data.machines.push(machine);
   data.clusters.push(cluster);
   const receipts=uniqueRuntimeCalls(snapshot.invocations).map((call,uiIndex)=>({...call,uiIndex:data.calls.length+uiIndex,cluster_id:cluster.id}));
   const records=describeTasks(snapshot.tasks,definition,data.tasks.length).sort((a,b)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).map(task=>({
@@ -453,7 +476,7 @@ function appendRuntime(data,snapshot,definition,kind){
     const state=roleState(tasks);
     data.roles.push({
       id,peer:peer.id,name:peer.id,initial:peer.id==='governor'?'G':peer.id.slice(-2),
-      brief:(kind==='envi'&&has(enviRoleNames,peer.role)?enviRoleNames[peer.role]:peer.role)??'职责未知',kind:has(roleMarks,peer.role)?roleMarks[peer.role]:'build',
+      brief:((kind==='envi'||kind==='tecplot')&&has(enviRoleNames,peer.role)?enviRoleNames[peer.role]:peer.role)??'职责未知',kind:has(roleMarks,peer.role)?roleMarks[peer.role]:'build',
       runtime:cluster.runtime,machine_id:machine.id,cluster_id:cluster.id,calls,tasks,...state,
       ...(kind==='vasp'?{}:{[kind]:peer,sourceId:source}),
     });
@@ -622,10 +645,11 @@ export function runtimeSummaryMarkup(data){
 
 export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}){
   const state=role.state==='completed'?'已完成':roleLabels[role.state];
-  const {tasks,altium,envi}=role,pricing=envi?data.envi?.pricing:data.snapshot?.pricing;
+  const {tasks,altium}=role,replica=role.tecplot??role.envi;
+  const pricing=role.tecplot?data.tecplot?.pricing:role.envi?data.envi?.pricing:data.snapshot?.pricing;
   const allTasks=data.tasks.filter(task=>task.cluster_id===role.cluster_id);
-  const verified=envi?role.calls.find(call=>call.verified_model||call.verified_effort):null;
-  const model=envi?`${envi.model??'模型未知'} · ${envi.effort??'力度未知'} · 已请求`:
+  const verified=replica?role.calls.find(call=>call.verified_model||call.verified_effort):null;
+  const model=replica?`${replica.model??'模型未知'} · ${replica.effort??'力度未知'} · 已请求`:
     altium?(altium.model?[altium.model,altium.effort,altium.model_observed?'已观测':'已配置'].filter(Boolean).join(' · '):'模型未知'):
       callLabel(role.calls.find(call=>call.verified_model||call.requested_model||call.requested_effort));
   const proof=verified?`${verified.verified_model??'模型未知'} · ${verified.verified_effort??'力度未知'}`:'未知 · 暂无回执证明';
@@ -641,7 +665,7 @@ export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, mat
     `<div class="node-head" title="拖动标题可移动角色"><span class="role-grip" aria-hidden="true">⋮</span><span class="node-mark">${esc(role.initial)}</span><span class="node-name">${esc(role.name)}</span><span class="node-state ${role.state}" title="${esc(roleLabels[role.state]+' · '+role.brief)}">${state}</span></div>`+
     `<div class="runtime-card-usage">${runtimeMetricsMarkup(readout)}</div>`+
     (expanded?`<div class="runtime-card-model" title="${esc(model)}">模型 <b>${esc(model)}</b></div>`+
-      (envi?`<div class="runtime-card-model" title="${esc(proof)}">已验证 <b>${esc(proof)}</b></div><div class="runtime-card-model">${esc(role.brief)}</div>`:''):'')+'</button>'+
+      (replica?`<div class="runtime-card-model" title="${esc(proof)}">已验证 <b>${esc(proof)}</b></div><div class="runtime-card-model">${esc(role.brief)}</div>`:''):'')+'</button>'+
     (expanded?'<button class="node-close" data-close-node aria-label="收起角色详情">×</button>'+details:overview)+'</article>';
 }
 
@@ -670,11 +694,11 @@ export function runtimeTechnicalMarkup(kind, item, data){
   }
   if(kind==='call'){
     const usage=callUsage(item);
-    const envi=item.cluster_id===data.envi?.source_id&&!!data.envi;
-    const rates=(envi?data.envi?.pricing:data.snapshot?.pricing)?.rates?.[item.verified_model];
+    const replica=[data.envi,data.tecplot].find(source=>source?.source_id===item.cluster_id);
+    const rates=(replica?replica.pricing:data.snapshot?.pricing)?.rates?.[item.verified_model];
     const usd=callEstimate(item);
     return techFields([['调用回执',item.reference],['基线回执',usage?.baseline_reference],
-      ...(envi?[
+      ...(replica?[
         ['请求模型与力度',`${item.requested_model??'未知'} · ${item.requested_effort??'未知'}`],
         ['验证模型与力度',`${item.verified_model??'未知'} · ${item.verified_effort??'未知'}`],
       ]:[]),

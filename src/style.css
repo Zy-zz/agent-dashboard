@@ -275,13 +275,52 @@ button { cursor: pointer; }
   animation: ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 .live-pill.stale .pulse-dot { background: var(--warn); }
-.live-pill.stale .pulse-dot::after { border-color: var(--warn); }
+.live-pill.stale .pulse-dot::after { animation: none; opacity: 0; }
 .live-pill.unavailable .pulse-dot,
 .live-pill.failed .pulse-dot { background: var(--danger); }
 .live-pill.unavailable .pulse-dot::after,
 .live-pill.failed .pulse-dot::after { animation: none; opacity: 0; }
 .live-pill.paused .pulse-dot { background: var(--text-dim); }
 .live-pill.paused .pulse-dot::after { animation: none; opacity: 0; }
+.connection-alerts {
+  flex-shrink: 0;
+  max-height: 104px;
+  overflow-y: auto;
+  background: rgba(248, 113, 113, 0.08);
+  border-bottom: 1px solid rgba(248, 113, 113, 0.35);
+}
+.connection-alerts[hidden] { display: none; }
+.connection-alerts button {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 7px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.connection-alerts strong { color: var(--danger); white-space: nowrap; }
+.connection-alerts button:hover { background: rgba(248, 113, 113, 0.06); }
+.connection-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.connection-badge.live { color: var(--ok); }
+.connection-badge.unavailable, .connection-badge.failed { color: var(--danger); }
+.connection-badge.stale { color: var(--warn); }
+.stage-rail-row[data-historical="true"] .st-dot { animation: none; }
 @keyframes ping {
   0% { transform: scale(0.8); opacity: 0.7; }
   80%, 100% { transform: scale(2.1); opacity: 0; }
@@ -1111,7 +1150,8 @@ button { cursor: pointer; }
   border-color: rgba(248, 113, 113, 0.28);
 }
 .agent-node[data-status="submitted"],
-.agent-node[data-status="waiting"] { --status-bar: #e5a94c; }
+.agent-node[data-status="waiting"],
+.agent-node[data-status="unconfirmed"] { --status-bar: #e5a94c; }
 .agent-node[data-status="idle"],
 .agent-node[data-status="queued"],
 .agent-node[data-status="unknown"] { --status-bar: #64748b; }
@@ -1194,7 +1234,8 @@ button { cursor: pointer; }
   border-color: rgba(248, 113, 113, 0.36);
 }
 .status-label.submitted,
-.status-label.waiting {
+.status-label.waiting,
+.status-label.unconfirmed {
   color: #e5a94c;
   background: rgba(229, 169, 76, 0.12);
   border-color: rgba(229, 169, 76, 0.28);

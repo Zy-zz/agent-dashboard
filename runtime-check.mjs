@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
-  altiumSchema,altiumWorkflowStages,enviSchema,enviWorkflowStages,callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
-  runtimeStatusMarkup,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
+  altiumSchema,altiumWorkflowStages,enviSchema,enviWorkflowStages,tecplotSchema,callbackSummary,fetchRuntime,runtimeFleet,runtimeObservation,runtimeRoleMarkup,runtimeSchema,
+  runtimeStatusMarkup,runtimeConnection,runtimeExecutionState,runtimeSummaryMarkup,workflowStages,workflowDiagram,workflowDetail,runtimeTechnicalMarkup,runtimeCallRate,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeChartPlot,runtimeIdentity,runtimeAssignment,assignmentPreview,
 } from './src/runtime.mjs';
 
 const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8');
@@ -46,7 +46,7 @@ assert.equal(runtimeObservation({...state,schema:'raw-snapshot'}).snapshot,null)
 const unavailable = {...state,status:'unavailable',error:'source_unreachable',snapshot:null};
 const outage = runtimeObservation(unavailable,snapshot,now);
 assert.equal(outage.snapshot,snapshot);
-assert.match(runtimeStatusMarkup(outage), /来源不可用.*最近快照/);
+assert.match(runtimeStatusMarkup(outage), /失联.*最近快照/);
 const response = (body,status) => new Response(JSON.stringify(body),{status});
 assert.equal((await fetchRuntime(async()=>response(state,200),null,now)).status,'live');
 assert.equal((await fetchRuntime(async()=>response(unavailable,503),snapshot,now)).snapshot,snapshot);
@@ -54,6 +54,34 @@ assert.equal((await fetchRuntime(async()=>response(state,503),null,now)).status,
 assert.equal((await fetchRuntime(async()=>new Response('offline',{status:404}),snapshot,now)).error,'dashboard_http');
 assert.equal((await fetchRuntime(async()=>new Response('<html>'),snapshot,now)).status,'failed');
 assert.equal((await fetchRuntime(async()=>{throw new Error('fixture');},snapshot,now)).status,'unavailable');
+
+{
+  const connection = runtimeConnection({status:'unavailable',error:'source_unreachable',snapshot});
+  assert.equal(connection.label,'失联');
+  assert.equal(connection.attention,true);
+  assert.match(connection.detail,/最后观测.*当前执行状态未确认/);
+  for (const state of ['working','running','submitted','idle','blocked']) {
+    assert.equal(runtimeExecutionState(state,connection),'unconfirmed');
+    assert.equal(runtimeExecutionState(state,runtimeConnection({status:'live'})),state);
+  }
+  for (const state of ['completed','failed','canceled','rejected']) {
+    assert.equal(runtimeExecutionState(state,connection),state);
+  }
+}
+assert.equal(runtimeConnection({status:'stale',error:'source_stale',snapshot}).label,'心跳超时');
+assert.equal(runtimeConnection({status:'stale',error:'collector_stale',snapshot}).label,'采集失联');
+assert.equal(runtimeConnection({status:'stale',error:'source_clock',snapshot}).label,'时间异常');
+assert.equal(runtimeConnection({status:'failed',error:'state_invalid',snapshot}).label,'状态异常');
+assert.match(runtimeConnection().detail,/尚无运行时快照/);
+assert.equal(runtimeConnection({status:'loading'}).attention,false);
+const intentionalStop=runtimeConnection({status:'stale',error:'source_stopped',snapshot});
+assert.equal(intentionalStop.label,'已停止');
+assert.equal(intentionalStop.attention,false);
+assert.equal(intentionalStop.historical,true);
+const recovered=await fetchRuntime(async()=>response(state,200),outage.snapshot,now);
+assert.equal(runtimeConnection(recovered).historical,false);
+assert.equal(runtimeExecutionState('working',runtimeConnection(recovered)),'working');
+assert.deepEqual(recovered.snapshot,snapshot,'recovery keeps real task and gate records intact');
 
 const fleet = runtimeFleet(snapshot,definition);
 assert.deepEqual(fleet.roles.map(role=>role.peer),['governor','worker-03']);
@@ -165,6 +193,29 @@ const liveStats=runtimeUsageStats([liveCall]);
 assert.equal(liveStats.rate,20);
 assert.equal(liveStats.cost,0.00524);
 console.log('PASS: ENVI fleet, M2 multi-group, live rollout TPS/Cost, dependency, evidence, model and usage source isolation.');
+
+const tecplot={...envi,source_id:'a2a:crucible-win-17:tecplot-personal',run_id:'tecplot-personal',
+  workflow:Array.from({length:5},(_,i)=>({id:`M${i}`,name:`Tecplot M${i}`,phase:'Tecplot',criterion:'独立验收',authorized:i<2,depends:i?[`M${i-1}`]:[]})),
+  gates:Object.fromEntries(Array.from({length:5},(_,i)=>[`M${i}`,{decision:'unknown',at:null,evidence:[]}])),
+  tasks:envi.tasks.map(task=>({...task,title:'Tecplot 原版取证'}))};
+const tecplotState={...state,schema:tecplotSchema,snapshot:tecplot};
+assert.equal(runtimeObservation(tecplotState,null,now,tecplotSchema).status,'live');
+assert.equal(runtimeObservation({...tecplotState,snapshot:envi},null,now,tecplotSchema).status,'failed');
+assert.equal(runtimeObservation(tecplotState,null,now,enviSchema).status,'failed');
+const stoppedEnvi={...enviState,status:'stale',error:'source_stopped'};
+assert.equal(runtimeObservation(stoppedEnvi,null,now+100_000,enviSchema).error,'source_stopped');
+assert.match(runtimeStatusMarkup(runtimeObservation(stoppedEnvi,null,now,enviSchema)),/已停止，显示历史快照/);
+const fourSources=runtimeFleet(snapshot,definition,altium,envi,tecplot);
+assert.equal(fourSources.clusters.length,4);
+assert.equal(fourSources.machines.length,3,'ENVI and Tecplot share one physical machine');
+assert.equal(new Set(fourSources.roles.map(role=>role.id)).size,fourSources.roles.length);
+assert.equal(new Set(fourSources.tasks.map(task=>task.id)).size,fourSources.tasks.length);
+const tecplotRole=fourSources.roles.find(role=>role.tecplot&&role.peer==='worker-03');
+assert.match(runtimeRoleMarkup(tecplotRole,fourSources,expandedStyle),/gpt-6\.2-sol · xhigh · 已请求.*已验证 <b>gpt-6\.2-sol · high/s);
+assert.equal(fourSources.tasks.filter(task=>task.cluster_id===tecplot.source_id).length,tecplot.tasks.length);
+assert.deepEqual(enviWorkflowStages(tecplot,[]).map(stage=>stage.status),['unknown','awaiting_dependency','planned','planned','planned']);
+console.log('PASS: Tecplot and historical ENVI preserve separate identities, roles, task namespaces, gates and model receipts on one machine.');
+
 
 assert.match(markup,/输入 <b>14<\/b>.*缓存读取 <b>0<\/b>.*输出 <b>3<\/b>.*推理 <b>2<\/b>/);
 assert.match(markup,/CLI 回执 · 新会话用量/);
@@ -301,8 +352,9 @@ assert.match(runtimeUsageReadout(runtimeUsageStats([pricedCall]),missingTime).co
 assert.doesNotMatch(plot,/缓存读取（含于输入）/);
 const gapCall={...missingTiming,started_at:at,finished_at:new Date(now+6000).toISOString()};
 assert.match(runtimeChartPlot(runtimeChartTracks(runtimeChartSeries([pricedCall,gapCall]),fleet.roles,'all'),440,pricing).markup,/runtime-chart-gap/);
+const partialDef = definition.map(s => s.id === 'P8' ? {...s, authorized: false} : s);
 const pricedFleet=runtimeFleet({...snapshot,pricing,invocations:[pricedCall,missingTiming],
-  gates:{...gates,P0:{...gates.P0,decision:'passed'},P8:{...gates.P8,decision:'passed'}}},definition);
+  gates:{...gates,P0:{...gates.P0,decision:'passed'},P8:{...gates.P8,decision:'passed'}}},partialDef);
 const pricedSummary=runtimeSummaryMarkup(pricedFleet);
 assert.match(pricedSummary,/当前阶段 <strong>P1<\/strong>.*验收阶段 <strong>1\/13<\/strong>.*任务 <strong>1\/2<\/strong>/);
 const pricedRole=pricedFleet.roles.find(role=>role.peer==='worker-03');
@@ -324,10 +376,13 @@ assert.equal(definition.length,13);
 const stages = workflowStages(definition,snapshot);
 assert.equal(stages[0].status,'unknown');
 assert.equal(stages[0].tasks[0].state,'completed');
-assert.deepEqual(stages.filter(stage=>stage.authorized).map(stage=>stage.id),['P0','P1','P2','P3','P4','P5','P6','P7']);
-assert.deepEqual(stages.slice(8).map(stage=>stage.status),Array(5).fill('planned'));
+assert.deepEqual(stages.filter(stage=>stage.authorized).map(stage=>stage.id),Array.from({length:13},(_,i)=>'P'+i));
+assert.deepEqual(stages.slice(8).map(stage=>stage.status),Array(5).fill('unknown'));
+const plannedStages = workflowStages(partialDef,snapshot);
+assert.equal(plannedStages[8].status,'planned');
+assert.match(workflowDetail(plannedStages[8]),/计划中/);
 assert.match(workflowDetail(stages[4]),/P4 领域模型与持久化.*前置阶段.*P3/);
-for(let index=3;index<7;index++){
+for(let index=3;index<12;index++){
   const predecessor=stages[index].id;
   const stage=stages[index+1];
   assert.deepEqual(stage.depends,[predecessor]);
@@ -358,7 +413,7 @@ for (const columns of [5,3]) {
 }
 const details = workflowDetail(stages[0],fleet.tasks);
 assert.match(details,/验收条件.*前置阶段.*已分配的 CLI 任务.*验证实时看板.*CLI 已完成.*证据/s);
-assert.match(workflowDetail(stages[12]),/P12 Windows 自用交付.*计划中.*前置阶段.*P11/);
+assert.match(workflowDetail(stages[12]),/P12 Windows 自用交付.*前置阶段.*P11/);
 assert.doesNotMatch(details,/<details|<summary/);
 for(const value of [worker,callback,artifact,receipt])assert.ok(!details.includes(value));
 for (const decision of ['passed','failed']) {

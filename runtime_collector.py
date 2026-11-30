@@ -32,6 +32,8 @@ ROLES = {
 MODEL = r"[a-z][a-z0-9._-]{1,63}"
 TYPES = {"implementation", "validation", "coordination", "review", "model-proof"}
 STATES = {"submitted", "working", "completed", "failed", "canceled", "input-required", "rejected"}
+GROUP_ID = r"[a-z0-9][a-z0-9-]{0,39}"
+GROUP_STATUSES = {"active", "completed", "archived"}
 USAGE = (
     "input_tokens", "cached_input_tokens", "cache_write_input_tokens",
     "output_tokens", "reasoning_output_tokens",
@@ -155,6 +157,64 @@ def display_text(value, limit):
     return label
 
 
+def project_groups(raw_groups, raw_active, peers):
+    if raw_groups is None:
+        if raw_active is not None:
+            raise InvalidSnapshot("invalid active_group_id")
+        return None, None
+    if not isinstance(raw_groups, list) or not raw_groups:
+        raise InvalidSnapshot("invalid groups")
+    groups, group_ids = [], set()
+    for item in map(object_fields, raw_groups):
+        gid = match(item.get("id"), GROUP_ID)
+        name = display_text(item.get("name"), 72)
+        status = choice(item.get("status"), GROUP_STATUSES)
+        created_at = utc_stamp(item.get("created_at"))
+        archived_at = utc_stamp(item.get("archived_at")) if item.get("archived_at") is not None else None
+        launched_by = choice(item.get("launched_by"), peers | {"operator"})
+        stages = [s for s in entries(item.get("stages")) if choice(s, STAGES)]
+        group_peers = [p for p in entries(item.get("peers")) if choice(p, peers)]
+        if not (gid and gid not in group_ids and name and status and created_at and launched_by and stages and group_peers):
+            raise InvalidSnapshot("invalid group entry")
+        if item.get("archived_at") is not None and archived_at is None:
+            raise InvalidSnapshot("invalid group archived_at")
+        group_ids.add(gid)
+        group = {
+            "id": gid, "name": name, "stages": list(dict.fromkeys(stages)),
+            "status": status, "created_at": created_at, "launched_by": launched_by,
+            "peers": list(dict.fromkeys(group_peers)),
+        }
+        if archived_at:
+            group["archived_at"] = archived_at
+        groups.append(group)
+    active_group_id = choice(raw_active, group_ids) if raw_active is not None else None
+    if raw_active is not None and active_group_id is None:
+        raise InvalidSnapshot("invalid active_group_id")
+    return groups, active_group_id
+
+
+def infer_group_id(stamp_str, groups):
+    if not groups or not stamp_str:
+        return None
+    target = time_value(utc_stamp(stamp_str))
+    if target is None:
+        return None
+    ordered = sorted(
+        groups,
+        key=lambda g: time_value(g["created_at"]) or datetime.min.replace(tzinfo=timezone.utc),
+    )
+    for g in ordered:
+        start = time_value(g["created_at"])
+        end = time_value(g.get("archived_at"))
+        if start and (end is None and target >= start or end is not None and start <= target <= end):
+            return g["id"]
+    for g in ordered:
+        end = time_value(g.get("archived_at"))
+        if end is not None and target <= end:
+            return g["id"]
+    return ordered[-1]["id"]
+
+
 
 def dispatch_message(raw, meta):
     """Project a verified creation message at the first history position."""
@@ -255,23 +315,29 @@ def dispatch_text(parts):
     return {"text": text[:ASSIGNMENT_LIMIT], "redacted": changed, "truncated": len(text) > ASSIGNMENT_LIMIT}
 
 
-def task_summary(raw):
+def task_summary(raw, group_ids=None, groups=None):
     meta = object_fields(raw.get("metadata"))
     status = object_fields(raw.get("status"))
     origin, assignment = dispatch_message(raw, meta)
     artifacts = (match(object_fields(item).get("artifactId"), UUID) for item in entries(raw.get("artifacts")))
     labels = {key: text for key, limit in DISPLAY_LIMITS.items()
               if (text := display_text(meta.get(key), limit)) is not None}
+    created_at = utc_stamp(meta.get("created_at"))
+    updated_at = utc_stamp(status.get("timestamp"))
+    group_id = choice(meta.get("group_id"), group_ids) if group_ids is not None else None
+    if group_id is None and groups:
+        group_id = infer_group_id(created_at or updated_at, groups)
     return {
         **labels,
         **({"assignment": assignment} if assignment else {}),
+        **({"group_id": group_id} if group_id else {}),
         "id": match(raw.get("id"), UUID),
         "owner": match(meta.get("owner"), PEER),
         "stage": choice(meta.get("stage"), STAGES),
         "type": origin or choice(meta.get("task_type"), TYPES),
         "state": choice(status.get("state"), STATES) or "unknown",
-        "created_at": utc_stamp(meta.get("created_at")),
-        "updated_at": utc_stamp(status.get("timestamp")),
+        "created_at": created_at,
+        "updated_at": updated_at,
         "source_peer": match(meta.get("source_peer"), rf"{PEER}|operator"),
         "source_task_id": match(meta.get("source_task_id"), UUID),
         "review_of_task_id": match(meta.get("review_of_task_id"), UUID),
@@ -280,7 +346,7 @@ def task_summary(raw):
     }
 
 
-def invocation_summary(raw):
+def invocation_summary(raw, task_groups=None, group_ids=None, groups=None):
     peer = match(raw.get("peer"), PEER)
     task = match(raw.get("task_id"), UUID)
     started = utc_stamp(raw.get("started_at"))
@@ -298,9 +364,15 @@ def invocation_summary(raw):
     event = object_fields(samples[-1]) if samples else {}
     known = {key: event[key] for key in USAGE
              if type(event.get(key)) is int and 0 <= event[key] <= 2**53 - 1}
+    group_id = choice(raw.get("group_id"), group_ids) if group_ids is not None else None
+    if group_id is None and isinstance(task_groups, dict):
+        group_id = task_groups.get(task)
+    if group_id is None and groups:
+        group_id = infer_group_id(started, groups)
     return {
         "peer": peer,
         "task_id": task,
+        **({"group_id": group_id} if group_id else {}),
         "started_at": started,
         "finished_at": utc_stamp(raw.get("finished_at")),
         "requested_model": match(raw.get("requested_model"), MODEL),
@@ -314,12 +386,13 @@ def invocation_summary(raw):
 
 
 
-def invocation_attribution(receipts, task_owners, declared, live_sessions=None):
+def invocation_attribution(receipts, task_owners, declared, live_sessions=None,
+                           task_groups=None, group_ids=None, groups=None):
     """Use one copy per verified receipt path and the previous call of that peer as a baseline."""
     by_path = {}
     conflicts = set()
     for raw in map(object_fields, receipts):
-        call = invocation_summary(raw)
+        call = invocation_summary(raw, task_groups=task_groups, group_ids=group_ids, groups=groups)
         if not call or task_owners.get(call["task_id"]) != call["peer"]:
             continue
         key = call["reference"]
@@ -538,7 +611,10 @@ def project(snapshot, workflow, live_sessions=None):
     if "governor" not in peers:
         raise InvalidSnapshot("governor missing")
 
-    tasks = [task_summary(task) for task in map(object_fields, raw["tasks"])]
+    groups, active_group_id = project_groups(raw.get("groups"), raw.get("active_group_id"), peers)
+    group_ids = {group["id"] for group in groups} if groups is not None else None
+
+    tasks = [task_summary(task, group_ids=group_ids, groups=groups) for task in map(object_fields, raw["tasks"])]
     budget = ASSIGNMENT_BUDGET
     for task in sorted(tasks, key=lambda task: task["created_at"] or "", reverse=True):
         if "assignment" in task:
@@ -550,6 +626,7 @@ def project(snapshot, workflow, live_sessions=None):
     task_owners = {task["id"]: task["owner"] for task in tasks}
     if len(task_owners) != len(tasks) or any(not task["id"] or task["owner"] not in peers for task in tasks):
         raise InvalidSnapshot("invalid task list")
+    task_groups = {task["id"]: task["group_id"] for task in tasks if "group_id" in task}
     declared = {}
     for item in map(object_fields, raw["tasks"]):
         task_id = item.get("id")
@@ -559,8 +636,11 @@ def project(snapshot, workflow, live_sessions=None):
             parsed = re.fullmatch(RECEIPT, reference)
             if parsed and parsed.groups() == (task_owners.get(task_id), task_id):
                 declared[reference] = task_owners[task_id]
-    invocations = invocation_attribution(raw["invocations"], task_owners, declared, live_sessions=live_sessions)
-    return {
+    invocations = invocation_attribution(
+        raw["invocations"], task_owners, declared, live_sessions=live_sessions,
+        task_groups=task_groups, group_ids=group_ids, groups=groups,
+    )
+    result = {
         "at": at,
         "source_id": f"a2a:{host}:{run}",
         "machine": {"id": f"a2a:{host}", "name": host, "os": match(machine.get("os"), r"Windows(?: Server [0-9]{4})?")},
@@ -572,6 +652,11 @@ def project(snapshot, workflow, live_sessions=None):
         "gates": {stage: acknowledge_gate(raw["gates"].get(stage)) for stage in STAGES},
         "invocations": invocations,
     }
+    if groups is not None:
+        result["groups"] = groups
+    if active_group_id is not None:
+        result["active_group_id"] = active_group_id
+    return result
 
 
 def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4, headers=None):

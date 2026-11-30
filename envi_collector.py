@@ -251,12 +251,12 @@ def project_groups(raw_groups, raw_active, peers, stage_ids):
     return groups, active_group_id
 
 
-def project(raw, price_table=None, live_sessions=None):
+def project(raw, price_table=None, live_sessions=None, *, run=RUN):
     raw = object_fields(raw)
     machine = object_fields(raw.get("machine"))
     at, protocol = utc_stamp(raw.get("at")), match(raw.get("protocol"), r"[A-Za-z0-9][A-Za-z0-9. -]{0,23}")
     if not (at and protocol and machine.get("id") == MACHINE and machine.get("name") == NAME
-            and raw.get("run_id") == RUN and raw.get("source_id") == f"{MACHINE}:{RUN}"
+            and raw.get("run_id") == run and raw.get("source_id") == f"{MACHINE}:{run}"
             and all(isinstance(raw.get(key), list) for key in ("agents", "tasks", "invocations", "workflow"))):
         raise InvalidSnapshot()
 
@@ -313,7 +313,7 @@ def project(raw, price_table=None, live_sessions=None):
     ], live_sessions=live_sessions)
     pricing = project_estimates(invocations, price_table) if price_table else None
     result = {
-        "at": at, "source_id": raw["source_id"], "run_id": RUN, "protocol": protocol,
+        "at": at, "source_id": raw["source_id"], "run_id": run, "protocol": protocol,
         "machine": {"id": MACHINE, "name": NAME, "os": match(machine.get("os"), r"Windows(?: Server [0-9]{4}| [0-9]{2})?")},
         "campaign_state": choice(raw.get("campaign_state"), {"active", "completed"}),
         "agents": agents, "tasks": tasks, "gates": decisions, "workflow": workflow,
@@ -328,20 +328,34 @@ def project(raw, price_table=None, live_sessions=None):
     return result
 
 
-def main():
+def main(*, run=RUN, schema=SCHEMA, port=47930, description=__doc__, completed_source=None):
     default_prices = Path.home() / "Library" / "Caches" / "local.zy.flowline" / "prices.plist"
-    parser = collector_parser(__doc__)
+    parser = collector_parser(description)
     parser.add_argument("--flowline-prices", type=Path, default=default_prices if default_prices.is_file() else None)
     parser.add_argument("--codex-quota", type=Path, default=DEFAULT_QUOTA_FILE)
     args = parser.parse_args()
-    def _load():
+    def _project(raw):
         live_sessions = read_cached_sessions(args.codex_quota, NAME)
-        snap = project(fetch_snapshot(47930, "/dashboard"), read_flowline_prices(args.flowline_prices), live_sessions)
+        snap = project(raw, read_flowline_prices(args.flowline_prices), live_sessions, run=run)
         quota = read_cached_quota(args.codex_quota, NAME)
         if quota is not None:
             snap["codex_weekly"] = quota
         return snap
-    return run_collector(parser, args, lambda previous: observe(_load, previous, SCHEMA))
+    def _observe(previous):
+        state = observe(lambda: _project(fetch_snapshot(port, "/dashboard")), previous, schema)
+        if completed_source is not None and state["error"] == "source_unreachable":
+            completed = completed_source()
+            if completed:
+                raw, stopped_at = completed
+                if previous and time_value(previous["at"]) > time_value(stopped_at):
+                    return state  # An earlier stage's stop cannot explain a newer run's outage.
+                try:
+                    state = {"schema": schema, "status": "stale", "error": "source_stopped",
+                             "checked_at": stopped_at, "snapshot": _project(raw)}
+                except (ValueError, KeyError):
+                    pass
+        return state
+    return run_collector(parser, args, _observe)
 
 
 if __name__ == "__main__":

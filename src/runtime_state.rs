@@ -14,6 +14,7 @@ use std::{
 pub const VASP_SCHEMA: &str = "vasp-dashboard-runtime-v1";
 pub const ALTIUM_SCHEMA: &str = "altium-dashboard-runtime-v1";
 pub const ENVI_SCHEMA: &str = "envi-dashboard-runtime-v1";
+pub const TECPLOT_SCHEMA: &str = "tecplot-dashboard-runtime-v1";
 const MAX_STATE: u64 = 8 * 1024 * 1024;
 const MAX_ASSIGNMENT_CHARS: usize = 16_000;
 const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -34,6 +35,7 @@ enum Fault {
     SourceHttp,
     SourceInvalid,
     SourceStale,
+    SourceStopped,
     SourceClock,
     StateTooLarge,
     StateMissing,
@@ -360,6 +362,24 @@ fn validate_pricing(snapshot: &mut Snapshot) {
     }
 }
 
+fn valid_groups(snapshot: &Snapshot) -> bool {
+    snapshot.groups.as_deref().map_or(snapshot.active_group_id.is_none(), |groups| {
+        !groups.is_empty()
+            && groups.iter().all(|g| {
+                !g.id.is_empty()
+                    && g.id.len() <= 40
+                    && g.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    && matches!(g.status.as_str(), "active" | "completed" | "archived")
+                    && !g.stages.is_empty()
+                    && !g.peers.is_empty()
+            })
+            && snapshot
+                .active_group_id
+                .as_deref()
+                .map_or(true, |aid| groups.iter().any(|g| g.id == aid))
+    })
+}
+
 fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
     let file = open_state(path)?;
     let modified = file.metadata()?.modified()?;
@@ -372,10 +392,10 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
     let valid_snapshot = state.snapshot.as_ref().map_or(true, |snapshot| match schema {
         ALTIUM_SCHEMA => snapshot.machine.id == "a2a:zy-windows-01"
             && snapshot.invocations.is_empty() && snapshot.pricing.is_none() && snapshot.workflow.is_none(),
-        ENVI_SCHEMA => snapshot.machine.id == "a2a:crucible-win-17"
+        ENVI_SCHEMA | TECPLOT_SCHEMA => snapshot.machine.id == "a2a:crucible-win-17"
             && snapshot.machine.name == "CRUCIBLE-WIN-17"
-            && snapshot.source_id == "a2a:crucible-win-17:envi-personal"
-            && snapshot.run_id == "envi-personal"
+            && snapshot.run_id == if schema == TECPLOT_SCHEMA { "tecplot-personal" } else { "envi-personal" }
+            && snapshot.source_id == format!("a2a:crucible-win-17:{}", snapshot.run_id)
             && snapshot.phases.is_none() && snapshot.responses.is_none()
             && snapshot.workflow.as_deref().is_some_and(|stages| {
                 stages.len() >= 2
@@ -404,24 +424,11 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
                         st.id == expected_id && valid_deps && valid_gate
                     })
             })
-            && snapshot.groups.as_deref().map_or(snapshot.active_group_id.is_none(), |groups| {
-                !groups.is_empty()
-                    && groups.iter().all(|g| {
-                        !g.id.is_empty()
-                            && g.id.len() <= 40
-                            && g.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                            && matches!(g.status.as_str(), "active" | "completed" | "archived")
-                            && !g.stages.is_empty()
-                            && !g.peers.is_empty()
-                    })
-                    && snapshot
-                        .active_group_id
-                        .as_deref()
-                        .map_or(true, |aid| groups.iter().any(|g| g.id == aid))
-            }),
+            && valid_groups(snapshot),
         _ => snapshot.gates.len() == 13
             && (0..13).all(|stage| snapshot.gates.contains_key(&format!("P{stage}")))
-            && snapshot.phases.is_none() && snapshot.responses.is_none() && snapshot.workflow.is_none(),
+            && snapshot.phases.is_none() && snapshot.responses.is_none() && snapshot.workflow.is_none()
+            && valid_groups(snapshot),
     });
     if state.schema != schema
         || !valid_snapshot
@@ -448,7 +455,7 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
             task.summary = task.summary.take().filter(|value| safe_task_text(value, 200));
             let is_callback = task.task_type.as_deref() == Some("callback");
             task.assignment = task.assignment.take().filter(|assignment| {
-                schema != ENVI_SCHEMA && !is_callback
+                !matches!(schema, ENVI_SCHEMA | TECPLOT_SCHEMA) && !is_callback
                     && !assignment.text.trim().is_empty()
                     && assignment.text.chars().count() <= MAX_ASSIGNMENT_CHARS
                     && assignment.text.chars().all(|c| {

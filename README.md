@@ -74,6 +74,20 @@ python3 -B "$dashboard_checkout/envi_collector.py" --state "$dashboard_data/envi
 
 保留现有状态文件参数，增加 `--envi-state "$dashboard_data/envi-state.json"`。`GET /api/runtime/envi` 只读返回该状态。在「总流程」和用量图选择 ENVI，M0、M1 定义来自 ENVI 运行时，M1 依赖 M0 的验收通过。任务完成不等于验收。角色卡区分已请求配置与回执验证值，未提供可归因用量时 TPS 和费用显示未知。ENVI 快照和采集文件的过期阈值是 30 秒。
 
+### 接入 Tecplot
+
+将同一台 CRUCIBLE-WIN-17 的 Tecplot bridge 转发到本机 `127.0.0.1:47950`，运行独立采集器，并在看板启动参数中增加 `--tecplot-state FILE`。
+
+```sh
+python3 -B "$dashboard_checkout/tecplot_collector.py" --state "$dashboard_data/tecplot-state.json"
+```
+
+`GET /api/runtime/tecplot` 返回 `tecplot-dashboard-runtime-v1`。Tecplot 与 ENVI 共用物理机器 ID，项目、角色、任务、回执和费用按各自 source/run 隔离；界面可分别选择两个项目。M0–M4 定义及授权范围来自 Tecplot 运行时，未授权阶段保持计划中。采集间隔五秒，过期阈值 30 秒。
+
+明确停止 ENVI 时先停止其采集器，将已保存状态的 `status` 设为 `stale`、`error` 设为 `source_stopped`，保留 `snapshot.at` 与 `checked_at`，界面显示「已停止」。历史验收和用量继续可查，停止状态不生成新的实时观测。
+
+失联或快照过期时，顶部常驻提示项目、原因和最后观测时间，项目选择器及集群显示「失联」「心跳超时」或「采集失联」。旧快照保留；未结束任务和实例标为「状态未确认」，工作组及协作链路停止活跃动画。历史完成记录、验收和用量保留，恢复实时观测后自动恢复执行状态。显式停止的项目显示「已停止」，不作为失联告警。
+
 另一个终端可用以下命令核对运行时接口的状态和来源。
 
 ```sh
