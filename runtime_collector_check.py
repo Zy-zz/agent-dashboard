@@ -667,7 +667,7 @@ class CollectorCheck(unittest.TestCase):
                         "launched_by": "operator", "peers": ["worker-01"],
                     },
                     {
-                        "id": "group-02", "name": "P9 REA", "stages": ["P9"], "status": "active",
+                        "id": "group-02", "name": "P9 GUI functional QA / 6.1 high", "stages": ["P9"], "status": "active",
                         "created_at": "2026-11-27T09:40:00Z",
                         "launched_by": "governor", "peers": ["worker-01"],
                     },
@@ -692,6 +692,7 @@ class CollectorCheck(unittest.TestCase):
         snap = ac.project(raw)
         self.assertEqual(snap["active_group_id"], "group-02")
         self.assertEqual([g["id"] for g in snap["groups"]], ["group-01", "group-02"])
+        self.assertEqual([g["name"] for g in snap["groups"]], ["P9 Initial", "group-02"])
         by_task = {t["id"]: t["group_id"] for t in snap["tasks"]}
         self.assertEqual(by_task, {t1: "group-01", t2: "group-02"})
         by_group = {}

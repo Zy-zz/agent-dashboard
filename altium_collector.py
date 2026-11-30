@@ -106,11 +106,11 @@ def project_groups(raw_groups, raw_active, peers):
         launched_by = choice(item.get("launched_by"), peers | {"operator"})
         stages = [s for s in entries(item.get("stages")) if match(s, PHASE)]
         group_peers = [p for p in entries(item.get("peers")) if choice(p, peers)]
-        if not (gid and gid not in group_ids and name and status and created_at and launched_by and stages and group_peers):
+        if not (gid and gid not in group_ids and status and created_at and launched_by and stages and group_peers):
             continue
         group_ids.add(gid)
         group = {
-            "id": gid, "name": name, "stages": list(dict.fromkeys(stages)),
+            "id": gid, "name": name or gid, "stages": list(dict.fromkeys(stages)),
             "status": status, "created_at": created_at, "launched_by": launched_by,
             "peers": list(dict.fromkeys(group_peers)),
         }
