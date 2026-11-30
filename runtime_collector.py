@@ -659,7 +659,7 @@ def project(snapshot, workflow, live_sessions=None):
     return result
 
 
-def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4, headers=None):
+def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4, headers=None, *, max_response=MAX_RESPONSE):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         req_headers = {"Accept": "application/json"}
@@ -669,9 +669,9 @@ def fetch_snapshot(port=47820, path="/runtime/snapshot", timeout=4, headers=None
         response = connection.getresponse()
         if response.status != 200:
             raise InvalidSnapshot("source_http")
-        content = response.read(MAX_RESPONSE + 1)
-        if len(content) > MAX_RESPONSE:
-            raise InvalidSnapshot("source_invalid")
+        content = response.read(max_response + 1)
+        if len(content) > max_response:
+            raise InvalidSnapshot("source_too_large")
         return json.loads(content.decode("utf-8"))
     finally:
         connection.close()
@@ -683,7 +683,8 @@ def observe(load_snapshot, previous, schema=SCHEMA, stale_seconds=STALE_SECONDS)
     except OSError:
         status, error, snapshot = "unavailable", "source_unreachable", previous
     except InvalidSnapshot as exc:
-        status, error, snapshot = "failed", "source_http" if str(exc) == "source_http" else "source_invalid", previous
+        error = str(exc) if str(exc) in {"source_http", "source_too_large"} else "source_invalid"
+        status, snapshot = "failed", previous
     except (ValueError, http.client.HTTPException, RecursionError):
         status, error, snapshot = "failed", "source_invalid", previous
     else:

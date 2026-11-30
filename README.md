@@ -64,6 +64,8 @@ python3 -B "$dashboard_checkout/altium_collector.py" --state "$dashboard_data/al
 
 Windows 的 Altium 源看板串行重建快照。Mac 转发多个读者的请求时可共享一次抓取，避免排队。Altium 的源时间和采集文件的过期阈值为 180 秒，以容纳完整快照生成、传输与下一轮抓取的耗时；明确连接失败仍显示「失联」。VASP 的过期阈值为 30 秒。
 
+Altium 原始响应上限为 128 MiB，其他来源为 64 MiB；投影后的看板状态仍限 8 MiB。超过原始响应上限时明确显示「原始快照超过采集大小上限」，保留最近的有效快照。
+
 ### 接入 ENVI
 
 将 CRUCIBLE-WIN-17 的 ENVI dashboard bridge 转发到本机 `127.0.0.1:47930` 后，启动独立采集器。

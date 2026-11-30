@@ -484,6 +484,7 @@ class CollectorCheck(unittest.TestCase):
         for failure, expected in [
             (OSError(UNSAFE), ("unavailable", "source_unreachable")),
             (collector.InvalidSnapshot("source_http"), ("failed", "source_http")),
+            (collector.InvalidSnapshot("source_too_large"), ("failed", "source_too_large")),
             (ValueError(UNSAFE), ("failed", "source_invalid")),
         ]:
             with patch.object(collector, "fetch_snapshot", side_effect=failure):
@@ -512,6 +513,18 @@ class CollectorCheck(unittest.TestCase):
             response.status = 302
             with self.assertRaisesRegex(collector.InvalidSnapshot, "source_http"):
                 collector.fetch_snapshot()
+        self.assertEqual(connection.close.call_count, 2)
+
+    def test_http_response_size_boundary(self):
+        payload = b'{"snapshot":"fixture"}'
+        connection = Mock()
+        response = connection.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = lambda limit: payload[:limit]
+        with patch.object(collector.http.client, "HTTPConnection", return_value=connection):
+            self.assertEqual(collector.fetch_snapshot(max_response=len(payload)), {"snapshot": "fixture"})
+            with self.assertRaisesRegex(collector.InvalidSnapshot, "source_too_large"):
+                collector.fetch_snapshot(max_response=len(payload)-1)
         self.assertEqual(connection.close.call_count, 2)
 
     def test_vasp_multi_group_projection(self):

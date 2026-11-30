@@ -34,6 +34,7 @@ enum Fault {
     SourceUnreachable,
     SourceHttp,
     SourceInvalid,
+    SourceTooLarge,
     SourceStale,
     SourceStopped,
     SourceClock,

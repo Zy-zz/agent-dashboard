@@ -15,6 +15,7 @@ SCHEMA = "altium-dashboard-runtime-v1"
 HOST = "zy-windows-01"
 # Allow slow snapshot reconstruction and the next in-flight fetch before the file updates.
 STALE_SECONDS = 180
+MAX_RESPONSE_BYTES = 128 * 1024 * 1024
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 PHASE = r"P(?:[0-9]|1[0-7])"
 GROUP_ID = r"[a-z0-9][a-z0-9-]{0,39}"
@@ -368,7 +369,7 @@ def main():
     args = parser.parse_args()
     def _load():
         snap = project(fetch_snapshot(args.port, "/api/dashboard", timeout=65,
-                                      headers={"Host": "127.0.0.1:8765"}),
+                                      headers={"Host": "127.0.0.1:8765"}, max_response=MAX_RESPONSE_BYTES),
                        read_flowline_prices(args.flowline_prices))
         quota = read_cached_quota(args.codex_quota, HOST)
         if quota is not None:

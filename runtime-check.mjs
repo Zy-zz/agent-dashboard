@@ -72,6 +72,7 @@ assert.equal(runtimeConnection({status:'stale',error:'source_stale',snapshot}).l
 assert.equal(runtimeConnection({status:'stale',error:'collector_stale',snapshot}).label,'采集失联');
 assert.equal(runtimeConnection({status:'stale',error:'source_clock',snapshot}).label,'时间异常');
 assert.equal(runtimeConnection({status:'failed',error:'state_invalid',snapshot}).label,'状态异常');
+assert.match(runtimeConnection({status:'failed',error:'source_too_large',snapshot}).detail,/原始快照超过采集大小上限/);
 assert.match(runtimeConnection().detail,/尚无运行时快照/);
 assert.equal(runtimeConnection({status:'loading'}).attention,false);
 const intentionalStop=runtimeConnection({status:'stale',error:'source_stopped',snapshot});

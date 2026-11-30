@@ -144,6 +144,8 @@ try{
     assert.deepEqual((await check(200,'stale','collector_stale')).snapshot,snapshot);
     await publish({...state,status:'unavailable',error:'source_unreachable'});
     assert.deepEqual((await check(503,'unavailable','source_unreachable')).snapshot,snapshot);
+    await publish({...state,status:'failed',error:'source_too_large'});
+    assert.deepEqual((await check(503,'failed','source_too_large')).snapshot,snapshot);
     await publish({...state,snapshot:{...snapshot,history:['fixture-disallowed-field']}});
     assert.equal((await check(503,'failed','state_invalid')).snapshot,null);
     await writeFile(stateFile,'invalid state fixture');
