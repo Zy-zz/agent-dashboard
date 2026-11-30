@@ -66,6 +66,10 @@ Windows 的 Altium 源看板串行重建快照。Mac 转发多个读者的请求
 
 Altium 原始响应上限为 128 MiB，其他来源为 64 MiB；投影后的看板状态仍限 8 MiB。超过原始响应上限时明确显示「原始快照超过采集大小上限」，保留最近的有效快照。
 
+生产采集使用增量 SSH，避免反复下载上述旧接口的全量历史：在 Windows `altium-control/dashboard-sync/` 部署 `altium_sync.py`、`altium_collector.py`、`runtime_collector.py` 和 `codex_quota.py`，Mac 启动采集器时增加 `--ssh-config SSH_CONFIG --ssh-host zy-windows-01-operator`。开发机只原子覆盖一份 `latest.json.gz`：请求、任务、调用按稳定 ID 去重，丢弃看板不用的字段；不生成按时间滚存的全量副本。Mac 内存中合并变更，只覆盖现有看板状态文件。首次连接或游标不匹配时取精简全量，此后仅同步增删改与小型状态元数据；gzip 传输，校验版本及完整记录集哈希后发布。模型、分组、验收、累计费用及历史曲线保留。
+
+2026-11-30 实测：同一批数据旧响应 68,289,875 字节，精简后 9,727,290 字节，投影结果一致；首次 gzip 同步包 939,805 字节，随后两次增量包分别为 2,191 和 2,021 字节。单份完整缓存仍随新增唯一记录增长，传输不再重复携带旧记录。同步回归检查：`python3 -m unittest altium_sync_check runtime_collector_check`。
+
 ### 接入 ENVI
 
 将 CRUCIBLE-WIN-17 的 ENVI dashboard bridge 转发到本机 `127.0.0.1:47930` 后，启动独立采集器。

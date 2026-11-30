@@ -2,6 +2,7 @@
 
 import math
 import re
+import subprocess
 from pathlib import Path
 
 from codex_quota import DEFAULT_QUOTA_FILE, read_cached_quota
@@ -16,6 +17,7 @@ HOST = "zy-windows-01"
 # Allow slow snapshot reconstruction and the next in-flight fetch before the file updates.
 STALE_SECONDS = 180
 MAX_RESPONSE_BYTES = 128 * 1024 * 1024
+MAX_SYNC_BYTES = 8 * 1024 * 1024
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 PHASE = r"P(?:[0-9]|1[0-7])"
 GROUP_ID = r"[a-z0-9][a-z0-9-]{0,39}"
@@ -361,16 +363,45 @@ def project(raw, price_table=None):
     return result
 
 
+def fetch_sync(ssh_config, ssh_host, previous):
+    from altium_sync import apply_packet, decode_packet
+    command = (r'C:\Users\Administrator\altium-personal\.tools\gerbonara-1.6.3\python.exe '
+               r'C:\Users\Administrator\altium-control\dashboard-sync\altium_sync.py '
+               r'--workspace C:\Users\Administrator\altium-personal')
+    if previous:
+        cursor = previous["revision"]
+        if not re.fullmatch(r"[0-9a-f]{64}", cursor):
+            raise InvalidSnapshot("invalid sync cursor")
+        command += " --since " + cursor
+    try:
+        result = subprocess.run(["ssh", "-F", str(ssh_config), "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+                                 ssh_host, command], capture_output=True, timeout=90)
+    except subprocess.SubprocessError as exc:
+        raise OSError("Windows sync failed") from exc
+    if result.returncode:
+        raise OSError("Windows sync failed")
+    if len(result.stdout) > MAX_SYNC_BYTES:
+        raise InvalidSnapshot("source_too_large")
+    return apply_packet(previous, decode_packet(result.stdout))
+
+
 def main():
     parser = collector_parser(__doc__)
     parser.add_argument("--flowline-prices", type=Path)
     parser.add_argument("--codex-quota", type=Path, default=DEFAULT_QUOTA_FILE)
     parser.add_argument("--port", type=int, default=18765)
+    parser.add_argument("--ssh-config", type=Path, help="Use incremental SSH sync instead of the legacy full HTTP response.")
+    parser.add_argument("--ssh-host", default="zy-windows-01-operator")
     args = parser.parse_args()
+    sync_state = None
     def _load():
-        snap = project(fetch_snapshot(args.port, "/api/dashboard", timeout=65,
-                                      headers={"Host": "127.0.0.1:8765"}, max_response=MAX_RESPONSE_BYTES),
-                       read_flowline_prices(args.flowline_prices))
+        nonlocal sync_state
+        candidate = fetch_sync(args.ssh_config, args.ssh_host, sync_state) if args.ssh_config else None
+        raw = candidate["snapshot"] if candidate else fetch_snapshot(args.port, "/api/dashboard", timeout=65,
+                    headers={"Host": "127.0.0.1:8765"}, max_response=MAX_RESPONSE_BYTES)
+        snap = project(raw, read_flowline_prices(args.flowline_prices))
+        if candidate:
+            sync_state = candidate
         quota = read_cached_quota(args.codex_quota, HOST)
         if quota is not None:
             snap["codex_weekly"] = quota
