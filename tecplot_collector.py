@@ -1,20 +1,22 @@
-"""Publish the CRUCIBLE-WIN-17 Tecplot snapshot for the loopback dashboard."""
+"""Publish the CRUCIBLE-WIN-22 Tecplot snapshot for the loopback dashboard."""
 
 import base64
 import json
 import subprocess
 from pathlib import Path
 
-from envi_collector import MACHINE, NAME, main as run_source, project as project_source
+from envi_collector import main as run_source, project as project_source
 from runtime_collector import time_value, utc_stamp
 
 SCHEMA = "tecplot-dashboard-runtime-v1"
+NAME = "CRUCIBLE-WIN-22"
+MACHINE = "a2a:" + NAME.lower()
 RUN = "tecplot-personal"
 _completed = None
 
 
 def project(raw, price_table=None, live_sessions=None):
-    return project_source(raw, price_table, live_sessions, run=RUN)
+    return project_source(raw, price_table, live_sessions, run=RUN, machine_name=NAME)
 
 
 def completed_source():
@@ -37,10 +39,10 @@ else:print('{}')
 """
     encoded = base64.b64encode(code.encode()).decode()
     command = 'python -c "import base64;exec(base64.b64decode(\'' + encoded + '\'))"'
-    ssh_config = Path.home() / "ALE/outputs/envi-replication-setup-20261127/ssh-config"
+    ssh_config = Path.home() / "ALE/outputs/tecplot-win22-migration-20261201/ssh-config"
     try:
         result = subprocess.run(["ssh", "-F", str(ssh_config), "-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
-                                 "envi-win17", command], capture_output=True, text=True, timeout=8)
+                                 "tecplot-win22", command], capture_output=True, text=True, timeout=8)
         if result.returncode:
             return None
         data = json.loads(result.stdout)
@@ -71,4 +73,4 @@ else:print('{}')
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_source(run=RUN, schema=SCHEMA, port=47950, description=__doc__, completed_source=completed_source))
+    raise SystemExit(run_source(run=RUN, schema=SCHEMA, port=47950, description=__doc__, completed_source=completed_source, machine_name=NAME))

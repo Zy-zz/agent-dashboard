@@ -1,4 +1,4 @@
-"""Check Tecplot identity, gate authority and source isolation on shared WIN-17."""
+"""Check Tecplot identity, gate authority and source isolation on WIN-22."""
 from copy import deepcopy
 from datetime import datetime, timedelta
 import json
@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as directory:
     state_file = Path(directory) / "state.json"
     with patch("sys.argv", ["tecplot_collector.py", "--state", str(state_file), "--once"]), \
             patch("envi_collector.fetch_snapshot", side_effect=OSError("stopped")):
-        result = tecplot_collector.run_source(run=RUN, schema=SCHEMA, port=47950,
+        result = tecplot_collector.run_source(run=RUN, schema=SCHEMA, port=47950, machine_name=NAME,
                                              completed_source=lambda: (finished, at))
     historical = json.loads(state_file.read_text())
     assert result == 1  # --once returns success only for a live source.
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as directory:
     with patch("sys.argv", ["tecplot_collector.py", "--state", str(state_file), "--once"]), \
             patch("envi_collector.fetch_snapshot", side_effect=OSError("lost after relaunch")), \
             patch("envi_collector.run_collector", side_effect=lambda parser, args, observe_state: observe_state(newer)):
-        interrupted = tecplot_collector.run_source(run=RUN, schema=SCHEMA, port=47950,
+        interrupted = tecplot_collector.run_source(run=RUN, schema=SCHEMA, port=47950, machine_name=NAME,
                                                   completed_source=lambda: (finished, at))
     assert interrupted["status"] == "unavailable" and interrupted["error"] == "source_unreachable"
     assert interrupted["snapshot"] == newer, 'An old accepted M1 stop must not hide a newer campaign outage.'

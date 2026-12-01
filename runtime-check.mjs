@@ -200,7 +200,7 @@ assert.equal(liveStats.rate,20);
 assert.equal(liveStats.cost,0.00524);
 console.log('PASS: ENVI fleet, M2 multi-group, live rollout TPS/Cost, dependency, evidence, model and usage source isolation.');
 
-const tecplot={...envi,source_id:'a2a:crucible-win-17:tecplot-personal',run_id:'tecplot-personal',
+const tecplot={...envi,machine:{...envi.machine,id:'a2a:crucible-win-22',name:'CRUCIBLE-WIN-22'},source_id:'a2a:crucible-win-22:tecplot-personal',run_id:'tecplot-personal',
   workflow:Array.from({length:5},(_,i)=>({id:`M${i}`,name:`Tecplot M${i}`,phase:'Tecplot',criterion:'独立验收',authorized:i<2,depends:i?[`M${i-1}`]:[]})),
   gates:Object.fromEntries(Array.from({length:5},(_,i)=>[`M${i}`,{decision:'unknown',at:null,evidence:[]}])),
   tasks:envi.tasks.map(task=>({...task,title:'Tecplot 原版取证'}))};
@@ -213,7 +213,7 @@ assert.equal(runtimeObservation(stoppedEnvi,null,now+100_000,enviSchema).error,'
 assert.match(runtimeStatusMarkup(runtimeObservation(stoppedEnvi,null,now,enviSchema)),/已停止，显示历史快照/);
 const fourSources=runtimeFleet(snapshot,definition,altium,envi,tecplot);
 assert.equal(fourSources.clusters.length,4);
-assert.equal(fourSources.machines.length,3,'ENVI and Tecplot share one physical machine');
+assert.equal(fourSources.machines.length,4,'ENVI and Tecplot use separate machines');
 assert.equal(new Set(fourSources.roles.map(role=>role.id)).size,fourSources.roles.length);
 assert.equal(new Set(fourSources.tasks.map(task=>task.id)).size,fourSources.tasks.length);
 const tecplotRole=fourSources.roles.find(role=>role.tecplot&&role.peer==='worker-03');

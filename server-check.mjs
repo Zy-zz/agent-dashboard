@@ -246,8 +246,8 @@ try{
   await withServer(['--runtime-state',stateFile,'--envi-state',enviFile,'--tecplot-state',tecplotFile],async base=>{
     const at=new Date().toISOString();
     const unknown={decision:'unknown',at:null,review_task_id:null,evidence:[]};
-    const snapshot={at,source_id:'a2a:crucible-win-17:tecplot-personal',run_id:'tecplot-personal',protocol:'0.3.0',campaign_state:'active',
-      machine:{id:'a2a:crucible-win-17',name:'CRUCIBLE-WIN-17',os:'Windows'},
+    const snapshot={at,source_id:'a2a:crucible-win-22:tecplot-personal',run_id:'tecplot-personal',protocol:'0.3.0',campaign_state:'active',
+      machine:{id:'a2a:crucible-win-22',name:'CRUCIBLE-WIN-22',os:'Windows'},
       agents:[{id:'governor',role:'coordination',effort:'xhigh'}],tasks:[],invocations:[],
       workflow:Array.from({length:5},(_,i)=>({id:`M${i}`,name:`M${i}`,phase:'Tecplot',criterion:'独立验证',authorized:i<2,depends:i?[`M${i-1}`]:[]})),
       gates:Object.fromEntries(Array.from({length:5},(_,i)=>[`M${i}`,unknown]))};

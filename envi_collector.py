@@ -251,12 +251,13 @@ def project_groups(raw_groups, raw_active, peers, stage_ids):
     return groups, active_group_id
 
 
-def project(raw, price_table=None, live_sessions=None, *, run=RUN):
+def project(raw, price_table=None, live_sessions=None, *, run=RUN, machine_name=NAME):
     raw = object_fields(raw)
     machine = object_fields(raw.get("machine"))
     at, protocol = utc_stamp(raw.get("at")), match(raw.get("protocol"), r"[A-Za-z0-9][A-Za-z0-9. -]{0,23}")
-    if not (at and protocol and machine.get("id") == MACHINE and machine.get("name") == NAME
-            and raw.get("run_id") == run and raw.get("source_id") == f"{MACHINE}:{run}"
+    machine_id = "a2a:" + machine_name.lower()
+    if not (at and protocol and machine.get("id") == machine_id and machine.get("name") == machine_name
+            and raw.get("run_id") == run and raw.get("source_id") == f"{machine_id}:{run}"
             and all(isinstance(raw.get(key), list) for key in ("agents", "tasks", "invocations", "workflow"))):
         raise InvalidSnapshot()
 
@@ -314,7 +315,7 @@ def project(raw, price_table=None, live_sessions=None, *, run=RUN):
     pricing = project_estimates(invocations, price_table) if price_table else None
     result = {
         "at": at, "source_id": raw["source_id"], "run_id": run, "protocol": protocol,
-        "machine": {"id": MACHINE, "name": NAME, "os": match(machine.get("os"), r"Windows(?: Server [0-9]{4}| [0-9]{2})?")},
+        "machine": {"id": machine_id, "name": machine_name, "os": match(machine.get("os"), r"Windows(?: Server [0-9]{4}| [0-9]{2})?")},
         "campaign_state": choice(raw.get("campaign_state"), {"active", "completed"}),
         "agents": agents, "tasks": tasks, "gates": decisions, "workflow": workflow,
         "invocations": invocations,
@@ -328,16 +329,16 @@ def project(raw, price_table=None, live_sessions=None, *, run=RUN):
     return result
 
 
-def main(*, run=RUN, schema=SCHEMA, port=47930, description=__doc__, completed_source=None):
+def main(*, run=RUN, schema=SCHEMA, port=47930, description=__doc__, completed_source=None, machine_name=NAME):
     default_prices = Path.home() / "Library" / "Caches" / "local.zy.flowline" / "prices.plist"
     parser = collector_parser(description)
     parser.add_argument("--flowline-prices", type=Path, default=default_prices if default_prices.is_file() else None)
     parser.add_argument("--codex-quota", type=Path, default=DEFAULT_QUOTA_FILE)
     args = parser.parse_args()
     def _project(raw):
-        live_sessions = read_cached_sessions(args.codex_quota, NAME)
-        snap = project(raw, read_flowline_prices(args.flowline_prices), live_sessions, run=run)
-        quota = read_cached_quota(args.codex_quota, NAME)
+        live_sessions = read_cached_sessions(args.codex_quota, machine_name)
+        snap = project(raw, read_flowline_prices(args.flowline_prices), live_sessions, run=run, machine_name=machine_name)
+        quota = read_cached_quota(args.codex_quota, machine_name)
         if quota is not None:
             snap["codex_weekly"] = quota
         return snap

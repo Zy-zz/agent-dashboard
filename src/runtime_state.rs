@@ -393,10 +393,10 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
     let valid_snapshot = state.snapshot.as_ref().map_or(true, |snapshot| match schema {
         ALTIUM_SCHEMA => snapshot.machine.id == "a2a:zy-windows-01"
             && snapshot.invocations.is_empty() && snapshot.pricing.is_none() && snapshot.workflow.is_none(),
-        ENVI_SCHEMA | TECPLOT_SCHEMA => snapshot.machine.id == "a2a:crucible-win-17"
-            && snapshot.machine.name == "CRUCIBLE-WIN-17"
+        ENVI_SCHEMA | TECPLOT_SCHEMA => snapshot.machine.id == format!("a2a:{}", snapshot.machine.name.to_ascii_lowercase())
+            && snapshot.machine.name == if schema == TECPLOT_SCHEMA { "CRUCIBLE-WIN-22" } else { "CRUCIBLE-WIN-17" }
             && snapshot.run_id == if schema == TECPLOT_SCHEMA { "tecplot-personal" } else { "envi-personal" }
-            && snapshot.source_id == format!("a2a:crucible-win-17:{}", snapshot.run_id)
+            && snapshot.source_id == format!("{}:{}", snapshot.machine.id, snapshot.run_id)
             && snapshot.phases.is_none() && snapshot.responses.is_none()
             && snapshot.workflow.as_deref().is_some_and(|stages| {
                 stages.len() >= 2

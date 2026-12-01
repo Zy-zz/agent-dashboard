@@ -2634,10 +2634,10 @@ function validRuntimeSnapshot(snapshot, schema) {
   const altium=schema===altiumSchema;
   const envi=schema===enviSchema||schema===tecplotSchema;
   const name=snapshot.machine?.name;
-  if(envi ? name!=='CRUCIBLE-WIN-17'||snapshot.run_id!==(schema===tecplotSchema?'tecplot-personal':'envi-personal') :
+  if(envi ? name!==(schema===tecplotSchema?'CRUCIBLE-WIN-22':'CRUCIBLE-WIN-17')||snapshot.run_id!==(schema===tecplotSchema?'tecplot-personal':'envi-personal') :
     !hostPattern.test(name)||(altium ? name!=='zy-windows-01'||!snapshot.run_id.startsWith('altium-personal-')||!taskPattern.test(snapshot.run_id.slice('altium-personal-'.length))
       : !runPattern.test(snapshot.run_id)))return false;
-  const machineId = envi?enviMachineId:`a2a:${name}`;
+  const machineId = envi?'a2a:'+name.toLowerCase():`a2a:${name}`;
   return snapshot.machine?.id === machineId && snapshot.source_id === `${machineId}:${snapshot.run_id}` &&
     Array.isArray(snapshot.agents) && snapshot.agents.some(agent => agent?.id === 'governor') &&
     snapshot.agents.every(agent => peerPattern.test(agent?.id)) &&
