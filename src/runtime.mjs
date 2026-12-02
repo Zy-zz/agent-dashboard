@@ -4,6 +4,7 @@ export const runtimeSchema = 'vasp-dashboard-runtime-v1';
 export const altiumSchema = 'altium-dashboard-runtime-v1';
 export const enviSchema = 'envi-dashboard-runtime-v1';
 export const tecplotSchema = 'tecplot-dashboard-runtime-v1';
+export const oss4Schema = 'oss4-dashboard-runtime-v1';
 export const enviMachineId = 'a2a:crucible-win-17';
 const staleMs = 30_000;
 const healthLabels = {loading:'正在连接',live:'实时',stale:'快照超时',unavailable:'失联',failed:'状态异常',demo:'静态示例'};
@@ -29,8 +30,8 @@ const cliLabels = {
 const gateLabels = {passed:'已验收',failed:'验收失败',unknown:'验收未知',planned:'计划中',verified:'已验证',
   accepted_bounded:'限定验收',repair_in_progress:'整改中',awaiting_dependency:'等待前置验收',
   prerequisite_unpassed:'前置未通过',in_progress:'执行中'};
-const roleMarks = {coordination:'lead',discovery:'research','scientific-implementation':'test','dashboard-implementation':'build','independent-review':'verify','kernel-codecs':'test','workstation-ui':'build'};
-const enviRoleNames = {coordination:'统筹与验收',discovery:'原版取证','kernel-codecs':'计算内核与格式','workstation-ui':'工作站界面','independent-review':'独立审查'};
+const roleMarks = {coordination:'lead',discovery:'research','difficulty-strategist':'research','scientific-implementation':'test','dashboard-implementation':'build','independent-review':'verify','kernel-codecs':'test','workstation-ui':'build','rviz2-author':'build','qelectrotech-author':'build','drawio-author':'build','itksnap-author':'build'};
+const enviRoleNames = {coordination:'统筹与验收',discovery:'原版取证','difficulty-strategist':'难度策略官 · 方向与压分','kernel-codecs':'计算内核与格式','workstation-ui':'工作站界面','independent-review':'独立审查','rviz2-author':'RViz 2 · 多模态/2D↔3D','qelectrotech-author':'QElectroTech · 跨页/多路','drawio-author':'draw.io · 异构合并','itksnap-author':'ITK-SNAP · 3/4D几何'};
 const roleLabels = {idle:'空闲',running:'运行中',submitted:'已提交',completed:'CLI 已完成',failed:'失败',blocked:'受阻',canceled:'已取消',unknown:'未知'};
 const usageLabels = {input_tokens:'输入',cached_input_tokens:'缓存读取（含于输入）',output_tokens:'输出',reasoning_output_tokens:'推理（含于输出）',cache_write_input_tokens:'缓存写入'};
 const peerPattern = /^(?:governor|worker-[0-9]{2})$/;
@@ -209,7 +210,7 @@ function observationGap(call){
   return null;
 }
 
-const runtimePeerColors = {governor:'#A9C1FA','worker-01':'#61C6A1','worker-02':'#E5B662','worker-03':'#C9A4EF','worker-04':'#EC8FA4'};
+const runtimePeerColors = {governor:'#A9C1FA','worker-01':'#61C6A1','worker-02':'#E5B662','worker-03':'#C9A4EF','worker-04':'#EC8FA4','worker-05':'#F28C52'};
 export function runtimeChartChoices(roles){
   return [{id:'all',name:'全部',color:'#E8DAC4'},{id:'agents',name:'各 Agent',color:null},
     ...roles.map(role=>({id:role.peer,name:role.name,color:runtimePeerColors[role.peer]??'#9FCCD3'}))];
@@ -292,9 +293,11 @@ export function runtimeChartPlot(tracks,width,pricing){
 function validRuntimeSnapshot(snapshot, schema) {
   if (!snapshot || !stamp(snapshot.at) || typeof snapshot.run_id!=='string') return false;
   const altium=schema===altiumSchema;
-  const envi=schema===enviSchema||schema===tecplotSchema;
+  const envi=schema===enviSchema||schema===tecplotSchema||schema===oss4Schema;
   const name=snapshot.machine?.name;
-  if(envi ? name!==(schema===tecplotSchema?'CRUCIBLE-WIN-22':'CRUCIBLE-WIN-17')||snapshot.run_id!==(schema===tecplotSchema?'tecplot-personal':'envi-personal') :
+  const expectedName = schema===tecplotSchema?'CRUCIBLE-WIN-22':schema===oss4Schema?'CRUCIBLE-DEVVM-222':'CRUCIBLE-WIN-17';
+  const expectedRun = schema===tecplotSchema?'tecplot-personal':schema===oss4Schema?'oss4-harbor':'envi-personal';
+  if(envi ? name!==expectedName||snapshot.run_id!==expectedRun :
     !hostPattern.test(name)||(altium ? name!=='zy-windows-01'||!snapshot.run_id.startsWith('altium-personal-')||!taskPattern.test(snapshot.run_id.slice('altium-personal-'.length))
       : !runPattern.test(snapshot.run_id)))return false;
   const machineId = envi?'a2a:'+name.toLowerCase():`a2a:${name}`;
@@ -437,9 +440,9 @@ function roleState(tasks){
   return {state:current?(has(states,current.state)?states[current.state]:'unknown'):'idle',task:current?.name??'暂无任务'};
 }
 
-export function runtimeFleet(snapshot, definition=[], altium=null, envi=null, tecplot=null){
-  const data={mode:'runtime',sourceId:snapshot?.source_id,meta:{code:snapshot?.run_id??envi?.run_id??(altium?'Altium':'VASP')},
-    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,envi,tecplot,workflow:definition,
+export function runtimeFleet(snapshot, definition=[], altium=null, envi=null, tecplot=null, oss4=null){
+  const data={mode:'runtime',sourceId:snapshot?.source_id??oss4?.source_id,meta:{code:snapshot?.run_id??oss4?.run_id??envi?.run_id??(altium?'Altium':'VASP')},
+    machines:[],clusters:[],roles:[],agents:[],tasks:[],calls:[],edges:[],snapshot,altium,envi,tecplot,oss4,workflow:definition,
     altiumCalls:(altium?.responses??[]).map((response,index)=>({
       altium_response:true,peer:response.peer,reference:`${response.peer}:${response.at}:${index}`,
       started_at:response.start,finished_at:response.at,estimated_usd:response.usd,
@@ -451,13 +454,14 @@ export function runtimeFleet(snapshot, definition=[], altium=null, envi=null, te
   if(altium)appendRuntime(data,altium,altium.phases??[],'altium');
   if(envi)appendRuntime(data,envi,envi.workflow,'envi');
   if(tecplot)appendRuntime(data,tecplot,tecplot.workflow,'tecplot');
+  if(oss4)appendRuntime(data,oss4,oss4.workflow,'oss4');
   return data;
 }
 
 function appendRuntime(data,snapshot,definition,kind){
   const machine={...snapshot.machine,status:'online',os:snapshot.machine.os??'系统未知'};
   const source=snapshot.source_id;
-  const cluster={id:source,machine_id:machine.id,name:{vasp:'VASP 个人复刻',altium:'Altium Personal',envi:'ENVI 个人复刻',tecplot:'Tecplot 个人复刻'}[kind],runtime:kind==='altium'?'A2A':`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
+  const cluster={id:source,machine_id:machine.id,name:{vasp:'VASP 个人复刻',altium:'Altium Personal',envi:'ENVI 个人复刻',tecplot:'Tecplot 个人复刻',oss4:'OSS4 222 出题与难度评测'}[kind],runtime:kind==='altium'?'A2A':`A2A ${snapshot.protocol}`,run_id:snapshot.run_id};
   const roleId=peer=>`${source}:role:${peer}`;
   if(!data.machines.some(item=>item.id===machine.id))data.machines.push(machine);
   data.clusters.push(cluster);
@@ -477,7 +481,7 @@ function appendRuntime(data,snapshot,definition,kind){
     const state=roleState(tasks);
     data.roles.push({
       id,peer:peer.id,name:peer.id,initial:peer.id==='governor'?'G':peer.id.slice(-2),
-      brief:((kind==='envi'||kind==='tecplot')&&has(enviRoleNames,peer.role)?enviRoleNames[peer.role]:peer.role)??'职责未知',kind:has(roleMarks,peer.role)?roleMarks[peer.role]:'build',
+      brief:((kind==='envi'||kind==='tecplot'||kind==='oss4')&&has(enviRoleNames,peer.role)?enviRoleNames[peer.role]:peer.role)??'职责未知',kind:has(roleMarks,peer.role)?roleMarks[peer.role]:'build',
       runtime:cluster.runtime,machine_id:machine.id,cluster_id:cluster.id,calls,tasks,...state,
       ...(kind==='vasp'?{}:{[kind]:peer,sourceId:source}),
     });
@@ -646,8 +650,8 @@ export function runtimeSummaryMarkup(data){
 
 export function runtimeRoleMarkup(role, data, {expanded, showTasks, related, matched, color}){
   const state=role.state==='completed'?'已完成':roleLabels[role.state];
-  const {tasks,altium}=role,replica=role.tecplot??role.envi;
-  const pricing=role.tecplot?data.tecplot?.pricing:role.envi?data.envi?.pricing:data.snapshot?.pricing;
+  const {tasks,altium}=role,replica=role.oss4??role.tecplot??role.envi;
+  const pricing=role.oss4?data.oss4?.pricing:role.tecplot?data.tecplot?.pricing:role.envi?data.envi?.pricing:data.snapshot?.pricing;
   const allTasks=data.tasks.filter(task=>task.cluster_id===role.cluster_id);
   const verified=replica?role.calls.find(call=>call.verified_model||call.verified_effort):null;
   const model=replica?`${replica.model??'模型未知'} · ${replica.effort??'力度未知'} · 已请求`:
@@ -695,7 +699,7 @@ export function runtimeTechnicalMarkup(kind, item, data){
   }
   if(kind==='call'){
     const usage=callUsage(item);
-    const replica=[data.envi,data.tecplot].find(source=>source?.source_id===item.cluster_id);
+    const replica=[data.envi,data.tecplot,data.oss4].find(source=>source?.source_id===item.cluster_id);
     const rates=(replica?replica.pricing:data.snapshot?.pricing)?.rates?.[item.verified_model];
     const usd=callEstimate(item);
     return techFields([['调用回执',item.reference],['基线回执',usage?.baseline_reference],

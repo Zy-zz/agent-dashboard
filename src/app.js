@@ -1,13 +1,15 @@
 import {fleetScenario,scopeSummary,roleHasIssue,summary,metricSeries} from './model.mjs';
 import {wheelCamera} from './layout.mjs';
-import {altiumSchema,altiumWorkflowStages,enviSchema,enviWorkflowStages,tecplotSchema,callbackSummary,fetchRuntime,runtimeConnection,runtimeExecutionState,runtimeFleet,runtimeSchema,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeIdentity,runtimeAssignment,assignmentPreview,runtimeTechnicalMarkup,workflowStages,runtimeCallRate} from './runtime.mjs';
+import {altiumSchema,altiumWorkflowStages,enviSchema,enviWorkflowStages,tecplotSchema,oss4Schema,callbackSummary,fetchRuntime,runtimeConnection,runtimeExecutionState,runtimeFleet,runtimeSchema,runtimeUsageStats,runtimeUsageReadout,runtimeChartSeries,runtimeChartTracks,runtimeIdentity,runtimeAssignment,assignmentPreview,runtimeTechnicalMarkup,workflowStages,runtimeCallRate} from './runtime.mjs';
 
 (() => {
 const rootEl = document.documentElement;
 const liveMode = rootEl.dataset.runtimeMode === 'live';
+const vaspEnabled = liveMode && rootEl.dataset.vasp !== 'off';
 const altiumEnabled = liveMode && rootEl.dataset.altium === 'live';
 const enviEnabled = liveMode && rootEl.dataset.envi === 'live';
 const tecplotEnabled = liveMode && rootEl.dataset.tecplot === 'live';
+const oss4Enabled = liveMode && rootEl.dataset.oss4 === 'live';
 const workflowDef = JSON.parse(document.getElementById('workflow-definition')?.textContent || '[]');
 
 const $ = s => document.querySelector(s);
@@ -51,7 +53,7 @@ function quotaRingSvg(q, size = 34, stroke = 3.2) {
     <text x="20" y="20.5" text-anchor="middle" dominant-baseline="central" fill="${txtFill}" font-family="var(--font-mono)" font-size="10" font-weight="600">${label}</text>
   </svg>`;
 }
-const peerColors = {governor:'#d4a359','worker-01':'#5eb1ef','worker-02':'#58c29a','worker-03':'#9b8ce8','worker-04':'#d87fa3'};
+const peerColors = {governor:'#d4a359','worker-01':'#5eb1ef','worker-02':'#58c29a','worker-03':'#9b8ce8','worker-04':'#d87fa3','worker-05':'#f28c52'};
 const statusZh = s => ({running:'运行中',working:'运行中',completed:'已完成',failed:'失败',blocked:'受阻',submitted:'已提交',waiting:'等待中',idle:'空闲',queued:'待开始',canceled:'已取消',unconfirmed:'状态未确认'}[s] || '未知');
 const gateZh = s => ({passed:'已验收',verified:'已验证',accepted_bounded:'限定验收',failed:'验收失败',repair_in_progress:'整改中',in_progress:'推进中',active:'当前推进',awaiting_dependency:'等待前置',prerequisite_unpassed:'前置未过',unknown:'待验收',planned:'计划中'}[s] || s);
 const roleZh = b => ({coordination:'统筹调度',discovery:'原版取证','scientific-implementation':'科学计算内核','dashboard-implementation':'界面与看板','independent-review':'独立复核',implementation:'核心实现',validation:'验证测试',review:'独立审查'}[b] || b || '执行实例');
@@ -71,6 +73,7 @@ const ui = {
   dockCollapsed: false,
   dockWide: false,
   dockPos: null,
+  dockUserDragged: false,
   dockMachine: null,
   dockPeer: 'all',
   dockRange: 'all',
@@ -86,18 +89,22 @@ const ui = {
 };
 
 let obs = {
-  vasp: {status: liveMode ? 'loading' : 'demo', error: null, checked_at: null, snapshot: null},
+  vasp: vaspEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : (!liveMode ? {status: 'demo', error: null, checked_at: null, snapshot: null} : null),
   altium: altiumEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
   envi: enviEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
   tecplot: tecplotEnabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
+  oss4: oss4Enabled ? {status: 'loading', error: null, checked_at: null, snapshot: null} : null,
 };
 let fleet = liveMode ? runtimeFleet(null, workflowDef) : fleetScenario();
 let cachedMachines = null;
 function invalidateMachines() { cachedMachines = null; }
-let lastKeys = {vasp: null, altium: null, envi: null, tecplot: null};
-let lastSnaps = {vasp: null, altium: null, envi: null, tecplot: null};
-let lastStatusSig = {vasp: '', altium: '', envi: '', tecplot: ''};
+let lastKeys = {vasp: null, altium: null, envi: null, tecplot: null, oss4: null};
+let lastSnaps = {vasp: null, altium: null, envi: null, tecplot: null, oss4: null};
+let lastStatusSig = {vasp: '', altium: '', envi: '', tecplot: '', oss4: ''};
 let pollTimer = null;
+let oss4Dream = null;
+let dreamFilter = 'all';
+let dreamPollTimer = null;
 
 function showToast(msg) {
   const el = $('#toast');
@@ -166,10 +173,11 @@ function buildAlertItems(mKey, stages, roles, connection) {
 function buildLiveMachines() {
   const list = [];
   const specs = [
-    {key: 'vasp', label: 'VASP', obs: obs.vasp, snapshot: fleet.snapshot, link: null},
+    ...(vaspEnabled ? [{key: 'vasp', label: 'VASP', obs: obs.vasp, snapshot: fleet.snapshot, link: null}] : []),
     ...(altiumEnabled ? [{key: 'altium', label: 'Altium', obs: obs.altium, snapshot: fleet.altium, link: null}] : []),
     ...(enviEnabled ? [{key: 'envi', label: 'ENVI', obs: obs.envi, snapshot: fleet.envi, link: null}] : []),
     ...(tecplotEnabled ? [{key: 'tecplot', label: 'Tecplot', obs: obs.tecplot, snapshot: fleet.tecplot, link: null}] : []),
+    ...(oss4Enabled ? [{key: 'oss4', label: 'OSS4·222', obs: obs.oss4, snapshot: fleet.oss4, link: null}] : []),
   ];
 
   for (const sp of specs) {
@@ -201,7 +209,7 @@ function buildLiveMachines() {
     const pricing = sp.key === 'altium' ? {source: 'altium_responses'} : snap.pricing;
     const rawStages = sp.key === 'altium'
       ? altiumWorkflowStages(snap, allMachineTasks)
-      : ['envi', 'tecplot'].includes(sp.key)
+      : ['envi', 'tecplot', 'oss4'].includes(sp.key)
         ? enviWorkflowStages(snap, allMachineTasks)
         : workflowStages(workflowDef, snap, allMachineTasks);
 
@@ -290,8 +298,8 @@ function buildLiveMachines() {
       const verifiedCall = (roleCalls.length ? roleCalls : r.calls).find(c => c.verified_model || c.requested_model);
       const modelStr = r.altium
         ? [r.altium.model, r.altium.effort].filter(Boolean).join(' · ') || '模型未知'
-        : (r.tecplot || r.envi)
-          ? [(r.tecplot || r.envi).model, (r.tecplot || r.envi).effort].filter(Boolean).join(' · ') || '模型未知'
+        : (r.oss4 || r.tecplot || r.envi)
+          ? [(r.oss4 || r.tecplot || r.envi).model, (r.oss4 || r.tecplot || r.envi).effort].filter(Boolean).join(' · ') || '模型未知'
           : [verifiedCall?.verified_model || verifiedCall?.requested_model, verifiedCall?.verified_effort || verifiedCall?.requested_effort].filter(Boolean).join(' · ') || '模型未知';
       const verified = r.altium ? Boolean(r.altium.model_observed) : Boolean(verifiedCall?.verified_model);
 
@@ -618,6 +626,67 @@ function sparkSvg(values, status) {
   return `<svg class="spark-svg" viewBox="0 0 54 16"><path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="2.1" fill="${stroke}"/></svg>`;
 }
 
+function resolveOss4NodeLive(r) {
+  const dp = r?.machineKey === 'oss4' ? oss4Dream?.peers?.[r.peer] : null;
+  if (!dp) {
+    return {
+      state: r.state,
+      stateLabel: statusZh(r.state),
+      stage: r.stage,
+      phase: '',
+      caption: r.liveTask,
+      pills: [],
+    };
+  }
+  const dreamSt = {
+    thinking: ['思考中', 'running'],
+    running_tool: ['执行中', 'running'],
+    verifying: ['基线校验', 'running'],
+    blind_trial: ['盲测中', 'running'],
+    governor_takeover: ['管家接管', 'running'],
+    completed: ['已完成', 'completed'],
+    failed: ['失败', 'failed'],
+    idle: ['待命', 'idle'],
+  };
+  let [stateLabel, state] = dreamSt[dp.status] || [statusZh(r.state), r.state];
+  const base = dp.baselines || {};
+  const sc = dp.scores || {};
+  const stratActive = ['thinking', 'running_tool'].includes(oss4Dream?.peers?.['worker-05']?.status);
+  if (r.peer !== 'governor' && r.peer !== 'worker-05' && !['thinking', 'running_tool', 'verifying', 'blind_trial', 'governor_takeover', 'completed', 'failed'].includes(dp.status) && Number.isFinite(sc.sol_latest) && sc.sol_latest >= 0.45 && stratActive) {
+    stateLabel = '待策略调向';
+    state = 'waiting';
+  }
+  const pills = [];
+  if (Number.isFinite(base.oracle)) {
+    pills.push({text: `Oracle ${base.oracle.toFixed(1)}`, cls: base.oracle >= 0.99 ? 'good' : 'bad'});
+  }
+  if (Number.isFinite(base.nop) && base.nop > 0.01) {
+    pills.push({text: `NOP ${base.nop.toFixed(1)}`, cls: 'bad'});
+  }
+  if (Number.isFinite(sc.sol_latest)) {
+    pills.push({text: `Sol ${sc.sol_latest.toFixed(2)}`, cls: sc.sol_latest < 0.45 ? 'good' : 'warn'});
+  }
+  if (Number.isFinite(sc.astra_final)) {
+    pills.push({text: `Astra ${sc.astra_final.toFixed(2)}`, cls: sc.astra_final < 0.45 ? 'good' : 'warn'});
+  }
+  if (state === 'running' && Number.isFinite(dp.step_count) && dp.step_count > 0) {
+    pills.push({text: `步 ${dp.step_count}`, cls: ''});
+  }
+  if (Number.isFinite(dp.recovery_round) && dp.recovery_round > 0) {
+    pills.push({text: `接管×${dp.recovery_round}`, cls: 'warn'});
+  }
+  const thoughtFirstLine = dp.latest_thought ? String(dp.latest_thought).split('\n')[0].trim() : '';
+  const caption = dp.current_action || thoughtFirstLine || r.liveTask;
+  return {
+    state,
+    stateLabel,
+    stage: dp.stage || r.stage,
+    phase: dp.phase || '',
+    caption,
+    pills,
+  };
+}
+
 function computeTopology(machines) {
   const shown = ui.scope === 'all' ? machines : machines.filter(m => m.key === ui.scope);
   const clusters = [], nodes = [], edges = [];
@@ -631,7 +700,7 @@ function computeTopology(machines) {
       const gov = m.roles.find(r => r.peer === 'governor' || r.kind === 'lead') || m.roles[0];
       const workers = m.roles.filter(r => r !== gov);
       const rows = Math.max(1, Math.ceil(workers.length / 2));
-      const gh = 112, wh = 120, ww = 242, wGapX = 20, wGapY = 38;
+      const gh = 124, wh = 136, ww = 242, wGapX = 20, wGapY = 38;
       const groupBarH = m.groups?.length > 1 ? 36 : 0;
       const startY = 72 + groupBarH + gh + (workers.length ? 52 : 0);
       const ch = Math.max(260, startY + rows * wh + Math.max(0, rows - 1) * wGapY + 26);
@@ -667,9 +736,10 @@ function computeTopology(machines) {
             bx = col === 0 ? wx + 46 : wx + ww - 46;
             by = wy - wGapY / 2;
           }
+          const liveSt = resolveOss4NodeLive(wRole).state;
           edges.push({
             id: `${m.key}:${gov.peer}->${wRole.peer}`, machineKey: m.key, from: gov.id, to: wRole.id,
-            active: wRole.state === 'running', dDispatch, dCallback, bx, by,
+            active: liveSt === 'running', dDispatch, dCallback, bx, by,
             dispatches: wRole.dispatchesIn, callbacks: wRole.callbacksOut,
           });
         });
@@ -681,34 +751,83 @@ function computeTopology(machines) {
     const gov = m.roles.find(r => r.peer === 'governor' || r.kind === 'lead') || m.roles[0];
     const workers = m.roles.filter(r => r !== gov);
     const groupBarH = m.groups?.length > 1 ? 36 : 0;
-    const wh = 120, wGap = 14, startY = 78 + groupBarH;
-    const cw = 920;
-    const ch = Math.max(360, startY + Math.max(1, workers.length) * wh + Math.max(0, workers.length - 1) * wGap + 28);
-    clusters.push({machine: m, x: 0, y: 0, w: cw, h: ch});
+    const wh = 136, startY = 78 + groupBarH;
+    const useTwoCols = workers.length >= 4;
 
-    if (gov) {
-      const gx = 24, gw = 310, gh = 166;
-      const gy = Math.max(startY, Math.round((ch - gh) / 2) + 20);
-      nodes.push({role: gov, machine: m, x: gx, y: gy, w: gw, h: gh, isGov: true});
-      const wx = 506, ww = 390;
-      workers.forEach((wRole, wi) => {
-        const wy = startY + wi * (wh + wGap);
-        nodes.push({role: wRole, machine: m, x: wx, y: wy, w: ww, h: wh, isGov: false});
-        const srcX = gx + gw;
-        const srcY = gy + 28 + (wi / Math.max(1, workers.length - 1)) * (gh - 56);
-        const dstX = wx, dstY = wy + wh * 0.44;
-        const c1x = srcX + 74, c2x = dstX - 74;
-        edges.push({
-          id: `${m.key}:${gov.peer}->${wRole.peer}`, machineKey: m.key, from: gov.id, to: wRole.id,
-          active: wRole.state === 'running',
-          dDispatch: `M ${srcX} ${srcY} C ${c1x} ${srcY}, ${c2x} ${dstY}, ${dstX} ${dstY}`,
-          dCallback: `M ${dstX} ${dstY + 12} C ${c2x} ${dstY + 12}, ${c1x} ${srcY + 12}, ${srcX} ${srcY + 12}`,
-          bx: (srcX + dstX) / 2, by: (srcY + dstY) / 2 - 2,
-          dispatches: wRole.dispatchesIn, callbacks: wRole.callbacksOut,
+    if (useTwoCols) {
+      const cols = 2, rows = Math.ceil(workers.length / cols);
+      const ww = 340, colGap = 24, rowGap = 18;
+      const gx = 24, gw = 280, gh = 166;
+      const wx0 = gx + gw + 80;
+      const cw = wx0 + cols * ww + (cols - 1) * colGap + 28;
+      const ch = Math.max(380, startY + rows * wh + (rows - 1) * rowGap + 24);
+      clusters.push({machine: m, x: 0, y: 0, w: cw, h: ch});
+      if (gov) {
+        const gy = Math.max(startY, Math.round((ch - gh) / 2) + 8);
+        nodes.push({role: gov, machine: m, x: gx, y: gy, w: gw, h: gh, isGov: true});
+        workers.forEach((wRole, wi) => {
+          const col = wi % 2, row = Math.floor(wi / 2);
+          const wx = wx0 + col * (ww + colGap);
+          const wy = startY + row * (wh + rowGap);
+          nodes.push({role: wRole, machine: m, x: wx, y: wy, w: ww, h: wh, isGov: false});
+          const liveSt = resolveOss4NodeLive(wRole).state;
+          if (col === 0) {
+            const srcX = gx + gw, srcY = gy + 24 + (wi / Math.max(1, workers.length - 1)) * (gh - 48);
+            const dstX = wx, dstY = wy + wh * 0.44;
+            const c1x = srcX + 38, c2x = dstX - 38;
+            edges.push({
+              id: `${m.key}:${gov.peer}->${wRole.peer}`, machineKey: m.key, from: gov.id, to: wRole.id,
+              active: liveSt === 'running',
+              dDispatch: `M ${srcX} ${srcY} C ${c1x} ${srcY}, ${c2x} ${dstY}, ${dstX} ${dstY}`,
+              dCallback: `M ${dstX} ${dstY + 12} C ${c2x} ${dstY + 12}, ${c1x} ${srcY + 12}, ${srcX} ${srcY + 12}`,
+              bx: (srcX + dstX) / 2, by: (srcY + dstY) / 2 - 2,
+              dispatches: wRole.dispatchesIn, callbacks: wRole.callbacksOut,
+            });
+          } else {
+            const srcX = gx + gw * 0.65, srcY = row === 0 ? gy : gy + gh;
+            const dstX = wx + ww * 0.5, dstY = row === 0 ? wy : wy + wh;
+            const laneY = row === 0 ? Math.min(srcY, dstY) - 14 : Math.max(srcY, dstY) + 14;
+            edges.push({
+              id: `${m.key}:${gov.peer}->${wRole.peer}`, machineKey: m.key, from: gov.id, to: wRole.id,
+              active: liveSt === 'running',
+              dDispatch: `M ${srcX} ${srcY} C ${srcX} ${laneY}, ${dstX} ${laneY}, ${dstX} ${dstY}`,
+              dCallback: `M ${dstX + 10} ${dstY} C ${dstX + 10} ${laneY + (row === 0 ? -4 : 4)}, ${srcX + 10} ${laneY + (row === 0 ? -4 : 4)}, ${srcX + 10} ${srcY}`,
+              bx: (srcX + dstX) / 2, by: laneY,
+              dispatches: wRole.dispatchesIn, callbacks: wRole.callbacksOut,
+            });
+          }
         });
-      });
+      }
+      ui.bounds = {width: cw, height: ch};
+    } else {
+      const wGap = 14, cw = 920;
+      const ch = Math.max(360, startY + Math.max(1, workers.length) * wh + Math.max(0, workers.length - 1) * wGap + 28);
+      clusters.push({machine: m, x: 0, y: 0, w: cw, h: ch});
+      if (gov) {
+        const gx = 24, gw = 310, gh = 166;
+        const gy = Math.max(startY, Math.round((ch - gh) / 2) + 20);
+        nodes.push({role: gov, machine: m, x: gx, y: gy, w: gw, h: gh, isGov: true});
+        const wx = 506, ww = 390;
+        workers.forEach((wRole, wi) => {
+          const wy = startY + wi * (wh + wGap);
+          nodes.push({role: wRole, machine: m, x: wx, y: wy, w: ww, h: wh, isGov: false});
+          const srcX = gx + gw;
+          const srcY = gy + 28 + (wi / Math.max(1, workers.length - 1)) * (gh - 56);
+          const dstX = wx, dstY = wy + wh * 0.44;
+          const c1x = srcX + 74, c2x = dstX - 74;
+          const liveSt = resolveOss4NodeLive(wRole).state;
+          edges.push({
+            id: `${m.key}:${gov.peer}->${wRole.peer}`, machineKey: m.key, from: gov.id, to: wRole.id,
+            active: liveSt === 'running',
+            dDispatch: `M ${srcX} ${srcY} C ${c1x} ${srcY}, ${c2x} ${dstY}, ${dstX} ${dstY}`,
+            dCallback: `M ${dstX} ${dstY + 12} C ${c2x} ${dstY + 12}, ${c1x} ${srcY + 12}, ${srcX} ${srcY + 12}`,
+            bx: (srcX + dstX) / 2, by: (srcY + dstY) / 2 - 2,
+            dispatches: wRole.dispatchesIn, callbacks: wRole.callbacksOut,
+          });
+        });
+      }
+      ui.bounds = {width: cw, height: ch};
     }
-    ui.bounds = {width: cw, height: ch};
   }
   return {clusters, nodes, edges};
 }
@@ -920,11 +1039,15 @@ function renderTopology(machines) {
   nodesLayer.innerHTML = nodes.map(n => {
     const r = n.role;
     const isSel = ui.selectedType === 'agent' && ui.selectedId === r.id;
-    const stageObj = n.machine.stages.find(s => s.id === r.stage);
+    const live = resolveOss4NodeLive(r);
+    const stageObj = n.machine.stages.find(s => s.id === live.stage || s.id === r.stage);
     const warnStage = stageObj?.uiStatus === 'repair';
+    const scoreHtml = live.pills.length
+      ? `<div class="node-score-row">${live.pills.map(p => `<span class="node-score-pill ${h(p.cls)}">${h(p.text)}</span>`).join('')}</div>`
+      : '';
 
     return `<article class="agent-node ${n.isGov ? 'is-governor' : ''} ${isSel ? 'selected' : ''}"
-      data-agent="${h(r.id)}" data-status="${h(r.state)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px">
+      data-agent="${h(r.id)}" data-status="${h(live.state)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px">
       <div class="node-head">
         <div class="node-ident">
           <div class="role-avatar">${h(r.glyph)}</div>
@@ -933,18 +1056,20 @@ function renderTopology(machines) {
             <div class="node-role-sub">${h(r.roleLabel)}</div>
           </div>
         </div>
-        <span class="status-label ${h(r.state)}"><span class="dot"></span>${h(statusZh(r.state))}</span>
+        <span class="status-label ${h(live.state)}"><span class="dot"></span>${h(live.stateLabel)}</span>
       </div>
-      <div class="node-task-line" title="${h(r.liveTask)}">
-        <span class="task-stage-tag ${warnStage ? 'warn' : ''}">${h(r.stage)}</span>
-        <span class="task-caption">${h(r.liveTask)}</span>
+      <div class="node-task-line" title="${h(live.caption)}">
+        <span class="task-stage-tag ${warnStage ? 'warn' : ''}">${h(live.stage)}</span>
+        ${live.phase ? `<span class="node-phase-tag">${h(live.phase)}</span>` : ''}
+        <span class="task-caption">${h(live.caption)}</span>
       </div>
+      ${scoreHtml}
       <div class="node-metrics">
         <div style="display:flex;align-items:center;gap:12px">
           <div class="metric-pair" title="${h(r.rateTitle || '')}"><span class="k">TPS</span><span class="v ${r.tps === null ? 'unknown' : ''}">${r.tps !== null ? r.tps.toFixed(1) : '—'}</span></div>
           <div class="metric-pair" title="${h(r.costTitle || '')}"><span class="k">COST</span><span class="v ${r.cost === null ? 'unknown' : ''}">${r.cost !== null ? fmtUsd(r.cost) : '—'}</span></div>
         </div>
-        ${sparkSvg(r.spark, r.state)}
+        ${sparkSvg(r.spark, live.state)}
       </div>
     </article>`;
   }).join('');
@@ -1114,6 +1239,158 @@ function renderTracesView(machines) {
   `;
 }
 
+const DREAM_STATUS_MAP = {
+  thinking: ['思考中', 'running'],
+  running_tool: ['执行中', 'running'],
+  verifying: ['基线校验', 'running'],
+  blind_trial: ['盲测中', 'running'],
+  governor_takeover: ['管家接管', 'running'],
+  completed: ['已完成', 'completed'],
+  failed: ['失败', 'failed'],
+  idle: ['空闲', 'idle'],
+};
+const DREAM_KIND_MAP = {
+  thought: ['思维', 'thought'],
+  command: ['命令', 'command'],
+  file: ['文件', 'file'],
+  baseline: ['基线', 'baseline'],
+  trial: ['盲测', 'trial'],
+  governor: ['管家', 'governor'],
+  strategist: ['策略', 'strategist'],
+  error: ['异常', 'error'],
+  done: ['完成', 'baseline'],
+};
+
+function dreamPeerEntries() {
+  const order = ['governor', 'worker-01', 'worker-02', 'worker-03', 'worker-04', 'worker-05'];
+  const peers = oss4Dream?.peers || {};
+  const keys = [...order.filter(k => peers[k]), ...Object.keys(peers).filter(k => !order.includes(k))];
+  return keys.map(k => peers[k]);
+}
+
+function renderDreamView(machines) {
+  const el = $('#dream-view');
+  if (!el) return;
+  const feedScrolls = new Map();
+  el.querySelectorAll('[data-dream-feed]').forEach(node => {
+    feedScrolls.set(node.dataset.dreamFeed, {
+      top: node.scrollTop,
+      atBottom: node.scrollTop + node.clientHeight >= node.scrollHeight - 12,
+    });
+  });
+
+  const entries = dreamPeerEntries();
+  const activeSet = new Set(['thinking', 'running_tool', 'verifying', 'blind_trial', 'governor_takeover']);
+  const runningCount = entries.filter(p => activeSet.has(p.status)).length;
+  const filtered = entries.filter(p => {
+    if (dreamFilter === 'all') return true;
+    if (dreamFilter === 'running') return activeSet.has(p.status);
+    return p.peer === dreamFilter;
+  });
+
+  const filterBtns = [
+    {id: 'all', label: `全部 (${entries.length})`},
+    {id: 'running', label: `运行中 (${runningCount})`},
+    ...entries.map(p => ({id: p.peer, label: p.peer})),
+  ];
+
+  const cardsHtml = filtered.length
+    ? filtered.map(p => {
+        const [stLabel, stCls] = DREAM_STATUS_MAP[p.status] || [p.status || '未知', 'idle'];
+        const isLive = activeSet.has(p.status);
+        const accent = peerColors[p.peer] || '#38bdf8';
+        const base = p.baselines || {};
+        const scores = p.scores || {};
+        const pills = [];
+        if (p.stage) pills.push(`<span class="dream-pill">${h(p.stage)}${p.phase ? ' · ' + h(p.phase) : ''}</span>`);
+        if (Number.isFinite(p.step_count) && p.step_count > 0) pills.push(`<span class="dream-pill">步数 ${p.step_count}</span>`);
+        if (Number.isFinite(base.oracle)) {
+          const ok = base.oracle >= 0.99;
+          pills.push(`<span class="dream-pill ${ok ? 'good' : 'bad'}">Oracle ${base.oracle.toFixed(2)}</span>`);
+        }
+        if (Number.isFinite(base.nop)) {
+          const ok = base.nop <= 0.01;
+          pills.push(`<span class="dream-pill ${ok ? 'good' : 'bad'}">NOP ${base.nop.toFixed(2)}</span>`);
+        }
+        if (Number.isFinite(scores.sol_latest)) {
+          const ok = scores.sol_latest < 0.45;
+          pills.push(`<span class="dream-pill ${ok ? 'good' : 'warn'}">Sol ${scores.sol_latest.toFixed(3)}</span>`);
+        }
+        if (Number.isFinite(scores.astra_final)) {
+          const ok = scores.astra_final < 0.45;
+          pills.push(`<span class="dream-pill ${ok ? 'good' : 'warn'}">Astra ${scores.astra_final.toFixed(3)}</span>`);
+        }
+        if (Number.isFinite(p.recovery_round) && p.recovery_round > 0) {
+          pills.push(`<span class="dream-pill warn">接管×${p.recovery_round}</span>`);
+        }
+        const events = Array.isArray(p.recent_events) ? p.recent_events : [];
+        const feedHtml = events.length
+          ? events.map(ev => {
+              const [kLabel, kCls] = DREAM_KIND_MAP[ev.kind] || [ev.kind || '事件', 'thought'];
+              return `<div class="dream-event">
+                <span class="dream-event-time">${h(shortTime(ev.at))}</span>
+                <span class="dream-event-kind ${h(kCls)}">${h(kLabel)}</span>
+                <span class="dream-event-text">${h(ev.text || '')}</span>
+              </div>`;
+            }).join('')
+          : '<div style="color:var(--text-dim);font-size:11px;padding:14px 6px;text-align:center">暂无实时流事件</div>';
+
+        const tokSummary = (p.tokens_in || p.tokens_out)
+          ? ` · 入 ${fmtTok(p.tokens_in || 0)} / 出 ${fmtTok(p.tokens_out || 0)}`
+          : '';
+        return `<article class="dream-card ${isLive ? 'is-live' : ''}" style="--dream-accent:${accent}">
+          <div class="dream-card-head">
+            <div class="dream-card-ident">
+              <div class="role-avatar">${h(p.peer === 'governor' ? 'G' : String(p.peer || '').slice(-2))}</div>
+              <div style="min-width:0">
+                <div class="dream-card-title">
+                  <span class="mono">${h(p.peer)}</span>
+                  <span style="font-weight:500;color:var(--text-secondary)">${h(p.label || p.role || '')}</span>
+                </div>
+                <div class="dream-card-sub">${h(p.model || '')} · ${h(p.effort || '')} · 更新 ${h(shortTime(p.updated_at))}${h(tokSummary)}</div>
+              </div>
+            </div>
+            <span class="status-label ${h(stCls)}" style="flex-shrink:0"><span class="dot"></span>${h(stLabel)}</span>
+          </div>
+          <div class="dream-pill-row">${pills.join('')}</div>
+          <div class="dream-action-box">
+            <div class="dream-box-label">当前动作</div>
+            <div>${h(p.current_action || '等待指令')}</div>
+          </div>
+          ${p.latest_thought ? `<div class="dream-thought-box">
+            <div class="dream-box-label">最新思维 / 汇报</div>
+            <div>${h(p.latest_thought)}</div>
+          </div>` : ''}
+          <div class="dream-feed" data-dream-feed="${h(p.peer)}">${feedHtml}</div>
+        </article>`;
+      }).join('')
+    : `<div class="criterion-box" style="text-align:center;padding:28px">
+        ${oss4Enabled ? '等待 222 Dream 实时流写入（每 2.5 秒自动刷新）…' : '未启用 OSS4 实时模式'}
+      </div>`;
+
+  el.innerHTML = `<div class="dream-shell">
+    <div class="dream-header">
+      <div>
+        <div class="dag-title">✦ Dream · Worker 实时思维与行动流</div>
+        <div class="dag-sub">实时解析 222 Codex JSONL 事件与基线/盲测进度 · 活跃 ${runningCount}/${entries.length} · 管家${oss4Dream?.manager_alive === false ? '离线' : '在线'} · 刷新 ${h(shortTime(oss4Dream?.at))}</div>
+      </div>
+      <div class="dream-filters">
+        ${filterBtns.map(b => `<button class="peer-filter-btn ${dreamFilter === b.id ? 'active' : ''}" type="button" data-dream-filter="${h(b.id)}">${h(b.label)}</button>`).join('')}
+      </div>
+    </div>
+    <div class="dream-grid">${cardsHtml}</div>
+  </div>`;
+
+  el.querySelectorAll('[data-dream-feed]').forEach(node => {
+    const prev = feedScrolls.get(node.dataset.dreamFeed);
+    if (!prev || prev.atBottom) {
+      node.scrollTop = node.scrollHeight;
+    } else {
+      node.scrollTop = prev.top;
+    }
+  });
+}
+
 /* ================= FLOATING TELEMETRY WINDOW ================= */
 function buildSvgChart(wrapEl, seriesTracks, field, unit, emptyMsg, selectedKey = null) {
   const allPts = seriesTracks.flatMap(t => t.points).filter(p => Number.isFinite(p[field]));
@@ -1181,14 +1458,15 @@ function buildSvgChart(wrapEl, seriesTracks, field, unit, emptyMsg, selectedKey 
   return `<svg class="chart-svg" data-chart-bg="1" viewBox="0 0 ${W} ${H}">${grid}${paths}</svg>`;
 }
 
-function positionFloatingDock(pos = ui.dockPos) {
+function positionFloatingDock(pos = (ui.dockUserDragged ? ui.dockPos : null)) {
   const dock = $('#telemetry-dock');
   const host = dock?.parentElement;
   if (!dock || !host || ui.dockCollapsed) return;
   const pad = 14;
   const maxX = Math.max(pad, host.clientWidth - dock.offsetWidth - pad);
   const maxY = Math.max(pad, host.clientHeight - dock.offsetHeight - pad);
-  const x = Math.max(pad, Math.min(maxX, pos ? pos.x : pad));
+  const defX = Math.max(pad, Math.round((host.clientWidth - dock.offsetWidth) / 2));
+  const x = Math.max(pad, Math.min(maxX, pos ? pos.x : defX));
   const y = Math.max(pad, Math.min(maxY, pos ? pos.y : maxY));
   if (ui.dockPos && ui.dockPos.x === x && ui.dockPos.y === y && dock.style.left === `${x}px` && dock.style.top === `${y}px` && dock.style.bottom === 'auto') {
     return;
@@ -1575,6 +1853,18 @@ function renderInspector(machines) {
       <div class="insp-kpi-box" title="${h(r.costTitle || '')}"><div class="lbl">Est. Cost</div><div class="val">${fmtUsd(r.cost)}</div><div class="sub">${r.costPartial ? '部分' : r.cost !== null ? '全量' : '未知'}</div></div>
       <div class="insp-kpi-box"><div class="lbl">Tasks</div><div class="val">${r.tasksDone}/${r.tasksTotal}</div><div class="sub">${h(r.stage)}</div></div>
     </div>
+    ${(() => {
+      const dp = oss4Dream?.peers?.[r.name];
+      if (!dp) return '';
+      const [stLabel, stCls] = DREAM_STATUS_MAP[dp.status] || [dp.status || '未知', 'idle'];
+      return `<div class="dream-inline-status">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span class="status-label ${h(stCls)}" style="padding:1px 7px;font-size:10px"><span class="dot"></span>✦ ${h(stLabel)}</span>
+          <button class="mini-btn primary" type="button" style="height:20px;font-size:10px" data-open-dream="${h(r.name)}">打开 Dream 实时视图</button>
+        </div>
+        <div class="mono" style="font-size:11px;color:#e0f2fe;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${h(dp.current_action || '')}">${h(dp.current_action || '等待调度')}</div>
+      </div>`;
+    })()}
     ${hasTok ? `<div class="token-bar-section">
       <div class="token-bar-head"><span>令牌分布</span><span class="mono">${cachePct !== null ? '缓存命中 ' + cachePct + '%' : '令牌统计'}</span></div>
       <div class="stacked-bar">
@@ -1723,11 +2013,41 @@ function fitCanvas() {
   const rect = canvasArea.getBoundingClientRect();
   cachedCanvasRect = rect;
   if (!rect.width || !rect.height) return;
-  const padX = 44, padY = 52;
-  const scale = Math.max(0.35, Math.min(1.02, Math.min((rect.width - padX * 2) / ui.bounds.width, (rect.height - padY * 2) / ui.bounds.height)));
+  let safeLeft = 24, safeRight = rect.width - 24;
+  let safeTop = 48, safeBottom = rect.height - 20;
+
+  const dock = $('#telemetry-dock');
+  if (dock && !ui.dockCollapsed && !dock.classList.contains('collapsed')) {
+    const dr = dock.getBoundingClientRect();
+    if (dr.width > 0 && dr.height > 0) {
+      const dTop = dr.top - rect.top, dBottom = dr.bottom - rect.top;
+      const dLeft = dr.left - rect.left, dRight = dr.right - rect.left;
+      const cands = [
+        {x0: safeLeft, x1: safeRight, y0: safeTop, y1: dTop - 14, bias: 1.08},
+        {x0: safeLeft, x1: safeRight, y0: dBottom + 14, y1: safeBottom, bias: 1.0},
+        {x0: dRight + 16, x1: safeRight, y0: safeTop, y1: safeBottom, bias: 0.96},
+        {x0: safeLeft, x1: dLeft - 16, y0: safeTop, y1: safeBottom, bias: 0.96},
+      ].filter(c => (c.x1 - c.x0) >= 180 && (c.y1 - c.y0) >= 140);
+      if (cands.length) {
+        let best = cands[0], bestScore = -1;
+        for (const c of cands) {
+          const s = Math.min((c.x1 - c.x0) / ui.bounds.width, (c.y1 - c.y0) / ui.bounds.height) * c.bias;
+          if (s > bestScore) { bestScore = s; best = c; }
+        }
+        safeLeft = best.x0;
+        safeRight = best.x1;
+        safeTop = best.y0;
+        safeBottom = best.y1;
+      }
+    }
+  }
+
+  const availW = Math.max(120, safeRight - safeLeft);
+  const availH = Math.max(120, safeBottom - safeTop);
+  const scale = Math.max(0.32, Math.min(1.02, Math.min(availW / ui.bounds.width, availH / ui.bounds.height)));
   ui.cam.scale = scale;
-  ui.cam.x = (rect.width - ui.bounds.width * scale) / 2;
-  ui.cam.y = Math.max(46, (rect.height - ui.bounds.height * scale) / 2 + 8);
+  ui.cam.x = safeLeft + (availW - ui.bounds.width * scale) / 2;
+  ui.cam.y = safeTop + (availH - ui.bounds.height * scale) / 2;
   applyTransform();
 }
 
@@ -1747,8 +2067,10 @@ function renderAll(shouldFit = false) {
   $('#topology-view').hidden = ui.view !== 'topology';
   $('#dag-view').hidden = ui.view !== 'dag';
   $('#traces-view').hidden = ui.view !== 'traces';
+  if ($('#dream-view')) $('#dream-view').hidden = ui.view !== 'dream';
   if (ui.view === 'topology') renderTopology(machines);
   else if (ui.view === 'dag') renderDagView(machines);
+  else if (ui.view === 'dream') renderDreamView(machines);
   else renderTracesView(machines);
   renderQuotaPopover(machines);
 
@@ -1769,14 +2091,14 @@ function renderAll(shouldFit = false) {
   }
 
   cancelAnimationFrame(renderRaf);
-  if (dockNeedsLayout || (shouldFit && ui.view === 'topology') || (!ui.dockCollapsed && inspChanged)) {
+  if (dockNeedsLayout || (shouldFit && ui.view === 'topology') || inspChanged) {
     renderRaf = requestAnimationFrame(() => {
       renderRaf = 0;
       if (!ui.dockCollapsed) {
         positionFloatingDock();
         if (dockNeedsLayout) renderTelemetryDock(machines);
       }
-      if (shouldFit && ui.view === 'topology') fitCanvas();
+      if (ui.view === 'topology' && (shouldFit || dockNeedsLayout || inspChanged)) fitCanvas();
     });
   } else {
     renderRaf = 0;
@@ -2053,6 +2375,12 @@ document.addEventListener('click', e => {
   const viewBtn = e.target.closest('[data-view]');
   if (viewBtn) { setHoverAgent(null); ui.view = viewBtn.dataset.view; ui.activeZone = 'canvas'; renderAll(ui.view === 'topology'); return; }
 
+  const openDream = e.target.closest('[data-open-dream]');
+  if (openDream) { setHoverAgent(null); dreamFilter = openDream.dataset.openDream || 'all'; ui.view = 'dream'; ui.activeZone = 'canvas'; renderAll(false); return; }
+
+  const dreamFiltBtn = e.target.closest('[data-dream-filter]');
+  if (dreamFiltBtn) { dreamFilter = dreamFiltBtn.dataset.dreamFilter || 'all'; renderDreamView(getMachines()); return; }
+
   const dagCl = e.target.closest('[data-dag-cluster]');
   if (dagCl) { focusMachine(dagCl.dataset.dagCluster, {syncScope: ui.scope !== 'all', zone: 'canvas'}); return; }
 
@@ -2215,19 +2543,28 @@ document.addEventListener('click', e => {
     return;
   }
 
-  if (e.target.closest('#close-insp') || e.target.closest('#toggle-inspector')) { setHoverAgent(null); ui.inspectorOpen = !ui.inspectorOpen; renderAll(ui.view === 'topology'); return; }
+  if (e.target.closest('#close-insp') || e.target.closest('#toggle-inspector')) {
+    setHoverAgent(null);
+    ui.inspectorOpen = !ui.inspectorOpen;
+    renderAll(ui.view === 'topology');
+    setTimeout(() => {
+      if (!ui.dockCollapsed) positionFloatingDock();
+      if (ui.view === 'topology') fitCanvas();
+    }, 210);
+    return;
+  }
   if (e.target.closest('#toggle-dock') || e.target.closest('#toggle-telemetry') || e.target.closest('#telemetry-fab')) {
     setHoverAgent(null);
     ui.dockCollapsed = !ui.dockCollapsed;
     if (!ui.dockCollapsed) ui.activeZone = 'dock';
-    renderAll(false);
+    renderAll(ui.view === 'topology');
     return;
   }
   if (e.target.closest('#dock-size-toggle')) {
     setHoverAgent(null);
     ui.dockWide = !ui.dockWide;
     ui.activeZone = 'dock';
-    renderAll(false);
+    renderAll(ui.view === 'topology');
     return;
   }
   if (e.target.closest('#open-cmd')) { setHoverAgent(null); openCmd(); return; }
@@ -2240,7 +2577,13 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('#zoom-in')) { ui.cam.scale = Math.min(1.8, ui.cam.scale * 1.15); applyTransform(); return; }
   if (e.target.closest('#zoom-out')) { ui.cam.scale = Math.max(0.35, ui.cam.scale / 1.15); applyTransform(); return; }
-  if (e.target.closest('#zoom-fit')) { fitCanvas(); return; }
+  if (e.target.closest('#zoom-fit')) {
+    ui.dockUserDragged = false;
+    try { localStorage.removeItem('agent-workbench-dock-pos'); } catch {}
+    positionFloatingDock(null);
+    fitCanvas();
+    return;
+  }
 });
 
 /* Group Bar Horizontal Scroll Sync & Drag */
@@ -2402,7 +2745,10 @@ window.addEventListener('keydown', e => {
 /* Floating Telemetry Window Drag */
 try {
   const saved = JSON.parse(localStorage.getItem('agent-workbench-dock-pos') || 'null');
-  if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) ui.dockPos = saved;
+  if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) {
+    ui.dockPos = saved;
+    ui.dockUserDragged = true;
+  }
 } catch {}
 const dockHandle = $('#dock-drag-handle');
 dockHandle.addEventListener('pointerdown', e => {
@@ -2458,6 +2804,7 @@ const endDockDrag = () => {
   dock.style.transform = '';
   dock.classList.remove('dragging');
   ui.activePointer = false;
+  ui.dockUserDragged = true;
   positionFloatingDock({x: curX, y: curY});
   try { localStorage.setItem('agent-workbench-dock-pos', JSON.stringify(ui.dockPos)); } catch {}
   if (ui.deferredRefresh) { ui.deferredRefresh = false; applyRuntime(); }
@@ -2509,26 +2856,30 @@ function applyRuntime() {
   const aSnap = obs.altium?.snapshot || null;
   const eSnap = obs.envi?.snapshot || null;
   const tSnap = obs.tecplot?.snapshot || null;
+  const oSnap = obs.oss4?.snapshot || null;
   const vSig = `${obs.vasp?.status || ''}:${obs.vasp?.error || ''}`;
   const aSig = `${obs.altium?.status || ''}:${obs.altium?.error || ''}`;
   const eSig = `${obs.envi?.status || ''}:${obs.envi?.error || ''}`;
   const tSig = `${obs.tecplot?.status || ''}:${obs.tecplot?.error || ''}`;
+  const oSig = `${obs.oss4?.status || ''}:${obs.oss4?.error || ''}`;
 
   const c1 = snapshotChanged('vasp', vSnap);
   const c2 = snapshotChanged('altium', aSnap);
   const c3 = snapshotChanged('envi', eSnap);
   const c4 = snapshotChanged('tecplot', tSnap);
-  const payloadChanged = c1 || c2 || c3 || c4;
-  const statusChanged = vSig !== lastStatusSig.vasp || aSig !== lastStatusSig.altium || eSig !== lastStatusSig.envi || tSig !== lastStatusSig.tecplot;
-  lastStatusSig = {vasp: vSig, altium: aSig, envi: eSig, tecplot: tSig};
+  const c5 = snapshotChanged('oss4', oSnap);
+  const payloadChanged = c1 || c2 || c3 || c4 || c5;
+  const statusChanged = vSig !== lastStatusSig.vasp || aSig !== lastStatusSig.altium || eSig !== lastStatusSig.envi || tSig !== lastStatusSig.tecplot || oSig !== lastStatusSig.oss4;
+  lastStatusSig = {vasp: vSig, altium: aSig, envi: eSig, tecplot: tSig, oss4: oSig};
 
   if (!payloadChanged && !statusChanged && hasAppliedOnce) {
     fleet.snapshot = vSnap;
     fleet.altium = aSnap;
     fleet.envi = eSnap;
     fleet.tecplot = tSnap;
+    fleet.oss4 = oSnap;
     if (cachedMachines) {
-      const map = {vasp: obs.vasp, altium: obs.altium, envi: obs.envi, tecplot: obs.tecplot};
+      const map = {vasp: obs.vasp, altium: obs.altium, envi: obs.envi, tecplot: obs.tecplot, oss4: obs.oss4};
       for (const m of cachedMachines) {
         const o = map[m.key];
         const s = o?.snapshot;
@@ -2549,7 +2900,7 @@ function applyRuntime() {
   }
 
   hasAppliedOnce = true;
-  fleet = runtimeFleet(vSnap, workflowDef, aSnap, eSnap, tSnap);
+  fleet = runtimeFleet(vSnap, workflowDef, aSnap, eSnap, tSnap, oSnap);
   invalidateMachines();
   const shouldFit = !initialFitDone && fleet.roles.length > 0;
   if (shouldFit) initialFitDone = true;
@@ -2572,16 +2923,18 @@ async function pollRuntime() {
   const timer = setTimeout(() => controller.abort(), 4500);
   const req = path => fetch(path, {cache: 'no-store', signal: controller.signal});
   try {
-    const [v, a, en, tec] = await Promise.all([
-      fetchRuntime(() => req('/api/runtime'), obs.vasp.snapshot),
+    const [v, a, en, tec, oss] = await Promise.all([
+      vaspEnabled ? fetchRuntime(() => req('/api/runtime'), obs.vasp?.snapshot) : null,
       altiumEnabled ? fetchRuntime(() => req('/api/runtime/altium'), obs.altium.snapshot, undefined, altiumSchema) : null,
       enviEnabled ? fetchRuntime(() => req('/api/runtime/envi'), obs.envi.snapshot, undefined, enviSchema) : null,
       tecplotEnabled ? fetchRuntime(() => req('/api/runtime/tecplot'), obs.tecplot.snapshot, undefined, tecplotSchema) : null,
+      oss4Enabled ? fetchRuntime(() => req('/api/runtime/oss4'), obs.oss4.snapshot, undefined, oss4Schema) : null,
     ]);
-    obs.vasp = v;
+    if (vaspEnabled) obs.vasp = v;
     if (altiumEnabled) obs.altium = a;
     if (enviEnabled) obs.envi = en;
     if (tecplotEnabled) obs.tecplot = tec;
+    if (oss4Enabled) obs.oss4 = oss;
     applyRuntime();
   } finally {
     clearTimeout(timer);
@@ -2589,6 +2942,25 @@ async function pollRuntime() {
   }
 }
 
+async function pollDream() {
+  if (!oss4Enabled) return;
+  try {
+    const res = await fetch('/api/runtime/oss4/dream', {cache: 'no-store'});
+    if (res.ok) {
+      oss4Dream = await res.json();
+      if (ui.view === 'dream') renderDreamView(getMachines());
+      else if (ui.view === 'topology' && !ui.activePointer) renderTopology(getMachines());
+      if (ui.inspectorOpen && ui.selectedType === 'agent' && ui.view !== 'dream') renderInspector(getMachines());
+    }
+  } catch {
+  } finally {
+    dreamPollTimer = setTimeout(pollDream, 2500);
+  }
+}
+
 renderAll(true);
-if (liveMode) pollRuntime();
+if (liveMode) {
+  pollRuntime();
+  if (oss4Enabled) pollDream();
+}
 })();

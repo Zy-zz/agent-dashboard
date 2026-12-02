@@ -15,6 +15,7 @@ pub const VASP_SCHEMA: &str = "vasp-dashboard-runtime-v1";
 pub const ALTIUM_SCHEMA: &str = "altium-dashboard-runtime-v1";
 pub const ENVI_SCHEMA: &str = "envi-dashboard-runtime-v1";
 pub const TECPLOT_SCHEMA: &str = "tecplot-dashboard-runtime-v1";
+pub const OSS4_SCHEMA: &str = "oss4-dashboard-runtime-v1";
 const MAX_STATE: u64 = 8 * 1024 * 1024;
 const MAX_ASSIGNMENT_CHARS: usize = 16_000;
 const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -393,9 +394,21 @@ fn from_file(path: &Path, schema: &str) -> io::Result<(State, SystemTime)> {
     let valid_snapshot = state.snapshot.as_ref().map_or(true, |snapshot| match schema {
         ALTIUM_SCHEMA => snapshot.machine.id == "a2a:zy-windows-01"
             && snapshot.invocations.is_empty() && snapshot.pricing.is_none() && snapshot.workflow.is_none(),
-        ENVI_SCHEMA | TECPLOT_SCHEMA => snapshot.machine.id == format!("a2a:{}", snapshot.machine.name.to_ascii_lowercase())
-            && snapshot.machine.name == if schema == TECPLOT_SCHEMA { "CRUCIBLE-WIN-22" } else { "CRUCIBLE-WIN-17" }
-            && snapshot.run_id == if schema == TECPLOT_SCHEMA { "tecplot-personal" } else { "envi-personal" }
+        ENVI_SCHEMA | TECPLOT_SCHEMA | OSS4_SCHEMA => snapshot.machine.id == format!("a2a:{}", snapshot.machine.name.to_ascii_lowercase())
+            && snapshot.machine.name == if schema == TECPLOT_SCHEMA {
+                "CRUCIBLE-WIN-22"
+            } else if schema == OSS4_SCHEMA {
+                "CRUCIBLE-DEVVM-222"
+            } else {
+                "CRUCIBLE-WIN-17"
+            }
+            && snapshot.run_id == if schema == TECPLOT_SCHEMA {
+                "tecplot-personal"
+            } else if schema == OSS4_SCHEMA {
+                "oss4-harbor"
+            } else {
+                "envi-personal"
+            }
             && snapshot.source_id == format!("{}:{}", snapshot.machine.id, snapshot.run_id)
             && snapshot.phases.is_none() && snapshot.responses.is_none()
             && snapshot.workflow.as_deref().is_some_and(|stages| {
